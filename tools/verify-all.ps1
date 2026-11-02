@@ -11,7 +11,7 @@ param(
   [switch]$Tap
 )
 
-$root = "F:\quietglass"
+$root = Split-Path -Parent $PSScriptRoot
 
 # Every app under apps\ with the dev port from its vite.config, so new apps are
 # picked up without editing this list.

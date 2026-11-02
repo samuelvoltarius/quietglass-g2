@@ -122,9 +122,10 @@ off by an environment variable. Everything fails closed.
 * `BYD_CONTROL` defaults to `0`: `POST /command` then always answers `403 control_disabled` (before sign-in,
   without evaluating the body), logs the refusal and publishes nothing. `/state` reports `control.enabled: false`
   and BYD Glass hides its control page. Any value other than `1` keeps it off.
-* `BYD_CONTROL=1` enables **lock**. **Unlock** additionally needs `BYD_ALLOW_UNLOCK=1`, **preheat**
-  `BYD_PREHEAT=1`. Both of these also need the [proposed pybyd-mqtt / befehl_gate change](proposed/README.md)
-  deployed (jointly with the Panoptes session); until then leave them at `0`.
+* `BYD_CONTROL=1` enables **lock** with the included signed-command helper. **Unlock** additionally needs
+  `BYD_ALLOW_UNLOCK=1`, and **preheat** needs `BYD_PREHEAT=1`. Those two actions require a separately audited
+  vehicle-side command adapter; it is not part of this public reference bridge. Leave both flags at `0` unless
+  your own adapter implements the same fail-closed checks.
 
 **Two steps** (the glasses arm on the first tap and confirm with a second tap within 4 s):
 
@@ -227,9 +228,9 @@ only once.
 
 * Secret: one file, for example `~/byd-copilot/.cmd_secret` (`chmod 600`, 32 random bytes as hex). The bridge finds it
   through `BYD_CMD_SECRET_FILE`. Never put the secret in Git, logs or the app.
-* pybyd-mqtt: [`pybyd_signed.py`](pybyd_signed.py) is the version that runs today (lock, climate_temp; unlock refused
-  by `befehl_gate`). The proposed version with `preheat` and the glasses' own unlock topic is in
-  [`proposed/`](proposed/README.md) - deploy only together with the Panoptes session.
-* **pybyd-mqtt checks again** (`befehl_gate.py`): fresh live `power_level` 0 from `surfmate/` or `panoptes/`
+* pybyd-mqtt: [`pybyd_signed.py`](pybyd_signed.py) verifies signature, age and replay protection before handing a
+  command to the vehicle-side adapter. The public reference path supports lock; unlock and preheat stay disabled
+  unless your separately audited adapter implements them.
+* **The vehicle-side adapter must check again:** fresh live `power_level` 0 from `surfmate/` or `panoptes/`
   (≤ 180 s, retained never counts) for every cloud command, also from Home Assistant and the cockpit. Feedback on
   `klima_status`: „⛔ Auto ist an – bitte im Auto bedienen" - the bridge turns every `⛔`/`⚠` into `error`.
