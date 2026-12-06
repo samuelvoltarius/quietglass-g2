@@ -66,7 +66,8 @@ export function widgetManifest(url: string = WIDGET_URL) {
       responseMap: Object.fromEntries(FIELDS.map((field) => [field, `$.${field}`])),
     },
     defaultData: {
-      config: { stop: "", lang: "en", tz: "Europe/Vienna" },
+      // Representative values (the Hub rejects an empty required setting): Salzburg Mirabellplatz on Transitous.
+      config: { stop: "de-DELFI_at:45:50003:0:8", lang: "en", tz: "Europe/Vienna" },
       response: { head: "NextStop", list: "Open NextStop once", wide: "Open NextStop once", note: "" },
     },
     bindings: Object.fromEntries(FIELDS.map((field) => [field, { from: `data.${field}` }])),

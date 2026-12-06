@@ -39,6 +39,12 @@ describe("dashboard card: manifest and layout", () => {
     expect(manifest.data.interval).toBeGreaterThanOrEqual(60);
     expect(manifest.config.stop.source.localStorage).toBe(WIDGET_STOP_KEY);
     expect(WIDGET_KEYS).toEqual({ stop: WIDGET_STOP_KEY, lang: WIDGET_LANG_KEY, tz: WIDGET_TZ_KEY });
+    // Every required setting has a valid example in defaultData (an empty one: "violates config constraints").
+    for (const [name, setting] of Object.entries(manifest.config)) {
+      const example = (manifest.defaultData.config as Record<string, string>)[name] ?? "";
+      if (setting.required) expect(example, name).not.toBe("");
+      if ("enum" in setting) expect(setting.enum).toContain(example);
+    }
     expect(manifest.data.request.query).toEqual({ stop: { from: "config.stop" }, lang: { from: "config.lang" }, tz: { from: "config.tz" } });
   });
 
