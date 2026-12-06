@@ -21,7 +21,7 @@ import type { Locale } from "../src/i18n";
 const NOW = new Date(2026, 9, 17, 14, 5).getTime();
 const backend = pixelBackend();
 
-const home = (locale: Locale = "de"): Checklist => sampleChecklists(locale)[0]!;
+const home = (locale: Locale = "de"): Checklist => sampleChecklists(locale).find((l) => l.id === "sample-home")!;
 const empty: Checklist = { id: "e", title: "", steps: [] };
 const step = (id: string, over: Partial<Step> = {}): Step => ({ id, text: "step " + id, kind: "normal", ...over });
 
@@ -135,8 +135,8 @@ describe("cockpit ring, caption and hint", () => {
     expect(m.caption).toBe("Haus verlassen");
     expect(m.title).toBe("FLOWLIST");
     expect(m.clock).toBe("14:05");
-    expect(m.hint).toBe("Tippen = Ablauf · 2× = zurück");
-    expect(cockpitHint("en")).toBe("Tap = run · 2× = back");
+    expect(m.hint).toBe("Tippen = Ablauf · Wischen = Schritte · 2× = zurück");
+    expect(cockpitHint("en")).toBe("Tap = run · Swipe = steps · 2× = back");
     expect(m.hint.length).toBeLessThanOrEqual(FOOTER_WIDTH);
     expect(model(empty, startRun(empty, NOW)).graphic).toMatchObject({ center: "–", segments: [] });
     expect(hhmm(NOW)).toBe("14:05");
@@ -144,8 +144,8 @@ describe("cockpit ring, caption and hint", () => {
 });
 
 describe("start page", () => {
-  it("at most three entries: run, overview, tasks; none without a list", () => {
-    expect(startRows(home()).map((row) => row.kind)).toEqual(["run", "cockpit", "tasks"]);
+  it("at most three entries: run, today, overview; none without a list", () => {
+    expect(startRows(home()).map((row) => row.kind)).toEqual(["run", "today", "cockpit"]);
     expect(startRows(empty)).toEqual([]);
   });
 
@@ -153,16 +153,18 @@ describe("start page", () => {
     const list = home();
     const view = startView(list, startRun(list, NOW), 0, "de");
     expect(view.header).toBe("FLOWLIST · ● live");
-    expect(view.body).toEqual(["● Ablauf · 1/7", "  Übersicht · 7 offen", "  Aufgaben · 7"]);
+    expect(view.body).toEqual(["● Ablauf · Haus verlassen · 1/7", "  Heute · 1 Liste", "  Übersicht · 7 offen"]);
     expect(view.footer).toBe("Tippen = öffnen · Wischen = wählen · 2× = Ende");
-    expect(startView(list, after(list, 2), 1, "de").body).toEqual(["  Ablauf · 3/7", "● Übersicht · 5 offen", "  Aufgaben · 7"]);
-    expect(startView(home("en"), startRun(home("en"), NOW), 2, "en").body).toEqual(["  Run · 1/7", "  Overview · 7 open", "● Tasks · 7"]);
+    expect(startView(list, after(list, 2), 2, "de", { done: 1, due: 3, lists: 4, streak: 5 }).body)
+      .toEqual(["  Ablauf · Haus verlassen · 3/7", "  Heute · 1 von 3 erledigt", "● Übersicht · Serie 5"]);
+    expect(startView(home("en"), startRun(home("en"), NOW), 1, "en", { done: 0, due: 0, lists: 4 }).body)
+      .toEqual(["  Run · Leaving the house · 1/7", "● Today · 4 lists", "  Overview · 7 open"]);
     expect(startView(home("en"), startRun(home("en"), NOW), 0, "en").footer).toBe("Tap = open · Swipe = choose · 2× = exit");
   });
 
   it("a finished run says so in two entries", () => {
     const list = home();
-    expect(startView(list, finished(list), 0, "de").body).toEqual(["● Ablauf · fertig", "  Übersicht · alles erledigt", "  Aufgaben · 7"]);
+    expect(startView(list, finished(list), 0, "de").body).toEqual(["● Ablauf · Haus verlassen · fertig", "  Heute · 1 Liste", "  Übersicht · alles erledigt"]);
   });
 
   it("without a list it says where to make one, with no dot", () => {

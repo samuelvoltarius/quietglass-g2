@@ -3,6 +3,7 @@ import { t } from "../messages";
 import { requiredSteps, type Checklist, type Step } from "../checklist/model";
 import { currentStep, isFinished, positionOf, type RunState } from "../checklist/run";
 import { footer } from "../glasses/footer";
+import type { RoutineStats, WeekDot } from "../routine/routine";
 
 /**
  * What the cockpit shows, in words and numbers, decided without drawing
@@ -32,7 +33,11 @@ export interface CockpitBar {
 
 export type CockpitGraphic =
   /** A ring of one arc per step (or per group of steps); the centre says how many are done. */
-  | { readonly kind: "ring"; readonly segments: readonly Tone[]; readonly center: string; readonly sub: string }
+  | {
+    readonly kind: "ring"; readonly segments: readonly Tone[]; readonly center: string; readonly sub: string;
+    /** A routine: Monday to Sunday under the ring. */
+    readonly week?: readonly WeekDot[];
+  }
   | { readonly kind: "bars"; readonly bars: readonly CockpitBar[] };
 
 export interface CockpitModel {
@@ -54,6 +59,8 @@ export interface CockpitInput {
   readonly state: RunState;
   readonly now: number;
   readonly locale: Locale;
+  /** Set when the list is a routine: streak, best, this week. */
+  readonly stats?: RoutineStats | null;
 }
 
 /** "HH:MM" of an epoch ms in the phone's time (24 h). */
@@ -97,11 +104,11 @@ export function counts(list: Checklist, state: RunState): Counts {
   };
 }
 
-/** The one statement of a page: "3 OFFEN", "ALLES ERLEDIGT" or "KEINE LISTE". */
-export function statusLines(list: Checklist, state: RunState, locale: Locale): string[] {
+/** The one statement of a page: "3 OFFEN", "ALLES ERLEDIGT", "HEUTE ERLEDIGT" or "KEINE LISTE". */
+export function statusLines(list: Checklist, state: RunState, locale: Locale, stats: RoutineStats | null = null): string[] {
   if (list.steps.length === 0) return [t(locale, "g.cp.noList").toUpperCase()];
   const c = counts(list, state);
-  if (c.finished || c.open === 0) return [t(locale, "g.cp.allDone").toUpperCase()];
+  if (c.finished || c.open === 0) return [t(locale, stats?.doneToday ? "g.cp.todayDone" : "g.cp.allDone").toUpperCase()];
   return [t(locale, "g.cp.open", { n: c.open }).toUpperCase()];
 }
 
@@ -110,6 +117,21 @@ export function nextStepText(list: Checklist, state: RunState): string | null {
   if (!state.currentId) return null;
   const index = list.steps.findIndex((step) => step.id === state.currentId);
   return index === -1 ? null : (list.steps[index + 1]?.text ?? null);
+}
+
+/** A routine's six cells: step, done, streak, best, this week, next. */
+export function routineCells(list: Checklist, state: RunState, locale: Locale, stats: RoutineStats): CockpitCell[] {
+  const c = counts(list, state);
+  const position = c.finished ? list.steps.length : positionOf(list, state);
+  const next = c.finished ? null : nextStepText(list, state);
+  return [
+    { label: t(locale, "g.cp.step"), value: `${position}/${list.steps.length}` },
+    { label: t(locale, "g.cp.done"), value: String(c.done) },
+    { label: t(locale, "g.cp.streak"), value: String(stats.streak) },
+    { label: t(locale, "g.cp.best"), value: String(stats.best) },
+    { label: t(locale, "g.cp.week"), value: `${stats.weekDone}/${stats.weekDue}` },
+    { label: t(locale, "g.cp.next"), value: next ?? DASH },
+  ];
 }
 
 /** The six cells: step, done, critical, optional, skipped, next. */
@@ -149,23 +171,27 @@ export function ringTones(list: Checklist, state: RunState): Tone[] {
   return out;
 }
 
-/** The hint line: only the gestures that do something here. */
-export function cockpitHint(locale: Locale): string {
-  return footer(locale, { tap: t(locale, "g.v.run") }, "back");
+/** The hint line: only the gestures that do something here (a swipe opens the step list). */
+export function cockpitHint(locale: Locale, hasSteps = true): string {
+  return footer(locale, { tap: t(locale, "g.v.run"), ...(hasSteps ? { swipe: t(locale, "g.v.steps") } : {}) }, "back");
 }
 
 export function cockpitModel(input: CockpitInput): CockpitModel {
   const { list, state, now, locale } = input;
   const empty = list.steps.length === 0;
+  const stats = empty ? null : (input.stats ?? null);
   const c = counts(list, state);
   return {
     title: t(input.locale, "g.title"),
     clock: hhmm(now),
-    headline: statusLines(list, state, locale),
-    cells: flowCells(list, state, locale),
-    graphic: { kind: "ring", segments: empty ? [] : ringTones(list, state), center: empty ? DASH : `${c.done}/${c.total}`, sub: t(locale, "g.cp.ringSub") },
+    headline: statusLines(list, state, locale, stats),
+    cells: stats ? routineCells(list, state, locale, stats) : flowCells(list, state, locale),
+    graphic: {
+      kind: "ring", segments: empty ? [] : ringTones(list, state), center: empty ? DASH : `${c.done}/${c.total}`, sub: t(locale, "g.cp.ringSub"),
+      ...(stats ? { week: stats.week } : {}),
+    },
     caption: empty ? t(locale, "g.cp.noListCaption") : list.title,
-    hint: cockpitHint(locale),
+    hint: cockpitHint(locale, !empty),
     tone: empty ? "offline" : c.finished || c.open === 0 ? "ok" : c.criticalLeft > 0 ? "warn" : "ok",
   };
 }

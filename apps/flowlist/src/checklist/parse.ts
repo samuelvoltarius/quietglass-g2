@@ -1,5 +1,6 @@
 import { danglingJumps, type Checklist, type Choice, type Step, type StepKind } from "./model";
 import type { Locale } from "../i18n";
+import { formatSchedule, normalizeRoutine, parseSchedule, type Routine } from "../routine/routine";
 import { t } from "../messages";
 
 /**
@@ -20,6 +21,8 @@ const TASK = /^\s*[-*+]\s*\[[ xX]\]\s*(.*)$/;
 const BULLET = /^\s*[-*+]\s+(.*)$/;
 const HEADING = /^(#{1,6})\s+(.*)$/;
 const INDENTED = /^\s{2,}\S/;
+/** `@ daily 07:00`, `@ Mo-Fr 06:30`: the list is a routine. */
+const SCHEDULE = /^@\s*(.+)$/;
 
 /**
  * Markdown rules, chosen so an ordinary task list works unchanged:
@@ -34,11 +37,20 @@ export function parseMarkdown(raw: string, id = "imported", locale: Locale = "en
 
   let title = "";
   let section: string | undefined;
+  let routine: Routine | undefined;
   const steps: Step[] = [];
 
   for (const line of lines) {
     const trimmed = line.trim();
     if (trimmed === "") continue;
+
+    const schedule = SCHEDULE.exec(trimmed);
+    if (schedule) {
+      const read = parseSchedule(schedule[1] ?? "");
+      if (read) routine = read;
+      else warnings.push(t(locale, "w.schedule", { text: (schedule[1] ?? "").trim() }));
+      continue;
+    }
 
     const heading = HEADING.exec(trimmed);
     if (heading) {
@@ -83,7 +95,7 @@ export function parseMarkdown(raw: string, id = "imported", locale: Locale = "en
   if (steps.length === 0) warnings.push(t(locale, "w.noSteps"));
 
   return {
-    checklist: { id, title: title || t(locale, "untitled"), steps },
+    checklist: { id, title: title || t(locale, "untitled"), steps, ...(routine ? { routine } : {}) },
     warnings,
   };
 }
@@ -149,6 +161,8 @@ export function parsePack(raw: string, locale: Locale = "en"): ParseResult {
     steps,
     ...(typeof root["description"] === "string" ? { description: root["description"] } : {}),
   };
+  const routine = normalizeRoutine(root["routine"]);
+  if (routine) (checklist as { routine?: Routine }).routine = routine;
 
   for (const target of danglingJumps(checklist)) {
     warnings.push(t(locale, "w.dangling", { target }));
@@ -183,6 +197,7 @@ export function toPack(list: Checklist): string {
       id: list.id,
       title: list.title,
       ...(list.description ? { description: list.description } : {}),
+      ...(list.routine ? { routine: list.routine } : {}),
       steps: list.steps.map((s) => ({
         id: s.id,
         text: s.text,
@@ -195,4 +210,9 @@ export function toPack(list: Checklist): string {
     null,
     2,
   );
+}
+
+/** The `@` line that writes a routine into a text list (English words, which every FlowList reads). */
+export function scheduleLine(routine: Routine): string {
+  return "@ " + formatSchedule(routine, "en");
 }

@@ -575,7 +575,7 @@ describe("flowlist QUS v1 on the glasses", () => {
     await boot(fake);
     await vi.waitFor(() => expect(fake.bridge.createStartUpPageContainer).toHaveBeenCalledTimes(1));
     expect(lastText(fake, 1)).toBe("FLOWLIST · ● live");
-    expect(lastText(fake, 2).split("\n")).toEqual(["● Ablauf · 1/12", "  Übersicht · 12 offen", "  Aufgaben · 12"]);
+    expect(lastText(fake, 2).split("\n")).toEqual(["● Ablauf · Run · 1/12", "  Heute · 1 Liste", "  Übersicht · 12 offen"]);
     expect(lastText(fake, 3)).toBe("Tippen = öffnen · Wischen = wählen · 2× = Ende");
     const page = pagesOf(fake).find((p) => p.textObject?.some((t) => t.containerID === 2));
     expect(page?.imageObject).toBeUndefined();
@@ -602,6 +602,7 @@ describe("flowlist QUS v1 on the glasses", () => {
     await boot(fake);
     await vi.waitFor(() => expect(lastText(fake, 1)).toBe("FLOWLIST · ● live"));
     fake.emit(2); // down to the overview
+    fake.emit(2);
     await vi.waitFor(() => expect(lastText(fake, 2)).toContain("● Übersicht"));
     fake.emit(0);
     await vi.waitFor(() => expect(tileNames(fake)).toEqual(["flowlist-nw", "flowlist-ne", "flowlist-sw", "flowlist-se"]));
@@ -622,6 +623,7 @@ describe("flowlist QUS v1 on the glasses", () => {
     await boot(fake);
     await vi.waitFor(() => expect(lastText(fake, 1)).toBe("FLOWLIST · ● live"));
     fake.emit(2);
+    fake.emit(2);
     fake.emit(0);
     await vi.waitFor(() => expect(tileNames(fake).length).toBe(4));
     fake.emit(3);
@@ -629,27 +631,31 @@ describe("flowlist QUS v1 on the glasses", () => {
     expect(fake.bridge.shutDownPageContainer).not.toHaveBeenCalled();
   });
 
-  it("the task list shows five rows with ●; a swipe moves the dot and changes nothing in the run", async () => {
+  it("the task list hangs under the overview: five rows with ●; a swipe moves the dot and changes nothing in the run", async () => {
     const fake = fakeBridge(data(), undefined, "start");
     await boot(fake);
     await vi.waitFor(() => expect(lastText(fake, 1)).toBe("FLOWLIST · ● live"));
     fake.emit(2);
     fake.emit(2);
     fake.emit(0);
+    await vi.waitFor(() => expect(tileNames(fake).length).toBe(4));
+    fake.emit(2); // a swipe on the overview opens the steps
     await vi.waitFor(() => expect(lastText(fake, 1)).toBe("Aufgaben · ● live"));
     expect(lastText(fake, 2).split("\n")).toEqual(["● → Step number 1", "    Step number 2", "    Step number 3", "    Step number 4", "    Step number 5"]);
     fake.emit(2);
     await vi.waitFor(() => expect(lastText(fake, 2).split("\n")[1]).toBe("●   Step number 2"));
     expect(lastText(fake, 3)).toBe("Tippen = Ablauf · Wischen = blättern · 2× = zurück");
     expect(fake.storage.get("quietglass.flowlist.run.v1") ?? "").not.toContain('"currentId":"s2"');
-    fake.emit(3);
-    await vi.waitFor(() => expect(lastText(fake, 1)).toBe("FLOWLIST · ● live"));
+    const tiles = tileNames(fake).length;
+    fake.emit(3); // back to the overview
+    await vi.waitFor(() => expect(tileNames(fake).length).toBeGreaterThan(tiles));
   });
 
   it("comes back where it was left: the overview after a restart", async () => {
     const first = fakeBridge(data(), undefined, "start");
     await boot(first);
     await vi.waitFor(() => expect(lastText(first, 1)).toBe("FLOWLIST · ● live"));
+    first.emit(2);
     first.emit(2);
     first.emit(0);
     await vi.waitFor(() => expect(first.storage.get("quietglass.flowlist.ui.v1")).toContain('"screen":"cockpit"'));
@@ -675,5 +681,73 @@ describe("flowlist QUS v1 on the glasses", () => {
     fake.emit(0); // nothing to open
     await sleep(40);
     expect(lastText(fake, 1)).toBe("FLOWLIST · ● live");
+  });
+});
+
+describe("flowlist routines on the glasses", () => {
+  beforeEach(() => { resetGestureDedupe(); vi.spyOn(console, "warn").mockImplementation(() => undefined); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  const LOG = "quietglass.flowlist.log.v1";
+  const today = (): string => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  /** A plain list "Run" (active) and a daily routine "Morning" that is due from midnight. */
+  const withRoutine = () => ({
+    lists: [
+      { id: "l1", title: "Run", steps: STEPS },
+      { id: "r1", title: "Morning", routine: { days: [0, 1, 2, 3, 4, 5, 6], time: "00:00" }, steps: [{ id: "a", text: "Water", kind: "normal" }, { id: "b", text: "Stretch", kind: "normal" }] },
+    ],
+    activeId: "l1",
+    settings: { showNext: true, lineWidth: 56, invertScroll: false },
+  });
+
+  it("opening FlowList puts the routine that is due now on the glasses", async () => {
+    const fake = fakeBridge(withRoutine(), undefined, "start");
+    await boot(fake);
+    await vi.waitFor(() => expect(lastText(fake, 2).split("\n")[0]).toBe("● Ablauf · Morning · 1/2"));
+    expect(lastText(fake, 2).split("\n")[1]).toBe("  Heute · 0 von 1 erledigt");
+    await vi.waitFor(() => expect(JSON.parse(fake.storage.get("quietglass.flowlist.v1") ?? "{}").activeId).toBe("r1"));
+  });
+
+  it("never pulls a list away in the middle of a run", async () => {
+    const storage = new Map<string, string>();
+    const state = { listId: "l1", currentId: "s3", status: { s1: "done", s2: "done" }, history: ["s1", "s2"], awaitingConfirm: false, choiceIndex: 0, startedAt: Date.now() - 60_000, finishedAt: null };
+    storage.set("quietglass.flowlist.run.v1", JSON.stringify({ state, savedAt: Date.now() - 1000 }));
+    const fake = fakeBridge(withRoutine(), storage, "start");
+    await boot(fake);
+    await vi.waitFor(() => expect(lastText(fake, 2).split("\n")[0]).toBe("● Ablauf · Run · 3/12"));
+  });
+
+  it("Heute lists today's routines first and switches lists on the glasses", async () => {
+    const storage = new Map<string, string>([[LOG, JSON.stringify({ r1: [today()] })]]);
+    const fake = fakeBridge(withRoutine(), storage, "start");
+    await boot(fake);
+    // Done today: nothing is picked, the plain list stays.
+    await vi.waitFor(() => expect(lastText(fake, 2).split("\n")[1]).toBe("  Heute · 1 von 1 erledigt"));
+    fake.emit(2);
+    fake.emit(0);
+    await vi.waitFor(() => expect(lastText(fake, 1)).toBe("Heute · 1/1 · ● live"));
+    expect(lastText(fake, 2).split("\n")).toEqual(["  Morning · 00:00 · erledigt · Serie 1", "● → Run"]);
+    expect(lastText(fake, 3)).toBe("Tippen = starten · Wischen = wählen · 2× = zurück");
+    fake.emit(1); // up to the routine
+    await vi.waitFor(() => expect(lastText(fake, 2).split("\n")[0]).toBe("● Morning · 00:00 · erledigt · Serie 1"));
+    fake.emit(0);
+    await vi.waitFor(() => expect(lastText(fake, 1)).toBe("FLOWLIST · 1/2"));
+    await vi.waitFor(() => expect(JSON.parse(fake.storage.get("quietglass.flowlist.v1") ?? "{}").activeId).toBe("r1"));
+  });
+
+  it("running a routine to the end counts the day and shows the streak", async () => {
+    const yesterday = (() => { const d = new Date(); d.setDate(d.getDate() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })();
+    const storage = new Map<string, string>([[LOG, JSON.stringify({ r1: [yesterday] })]]);
+    const fake = fakeBridge({ ...withRoutine(), activeId: "r1" }, storage);
+    await boot(fake);
+    await vi.waitFor(() => expect(lastText(fake, 1)).toBe("FLOWLIST · 1/2"));
+    fake.emit(0);
+    await vi.waitFor(() => expect(lastText(fake, 1)).toBe("FLOWLIST · 2/2"));
+    fake.emit(0);
+    await vi.waitFor(() => expect(JSON.parse(fake.storage.get(LOG) ?? "{}").r1).toEqual([yesterday, today()]));
+    await vi.waitFor(() => expect(lastText(fake, 2).split("\n")[0]).toBe("2. Tag in Folge · Rekord 2"));
   });
 });

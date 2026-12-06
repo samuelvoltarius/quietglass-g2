@@ -7,9 +7,12 @@ import { getLocale, languageSelect, setLocale, type Locale } from "../i18n";
 import { t } from "../messages";
 import { VERSION } from "../version";
 import {
-  activeList, addSamples, nextListId, removeList, samplesMissing, setSettings, upsertList,
+  activeList, addSamples, nextListId, removeList, samplesMissing, setRoutine, setSettings, upsertList,
   type FlowListData, type FlowListSettings,
 } from "../storage/persist";
+import type { DoneLog } from "../routine/log";
+import { dayName, EVERY_DAY, formatSchedule, WEEKEND, WORKDAYS, type Routine, type WeekDot } from "../routine/routine";
+import { todayRows } from "../routine/today";
 
 /**
  * The phone companion (QUS v1, the look of Rain Lens): exactly three tabs -
@@ -32,6 +35,10 @@ export interface PhoneUiPorts {
   readonly getRun?: () => PhoneRun;
   /** Starts the run over (asked twice on the phone). */
   readonly restartRun?: () => void;
+  /** The days each list was finished (streaks); without it nothing counts as done. */
+  readonly getLog?: () => DoneLog;
+  /** Puts a list on the glasses right away (the "Heute" card). */
+  readonly runList?: (id: string) => void;
   /** Language shown; defaults to the device language. */
   readonly locale?: () => Locale;
   /** Called after the user picked another language, so the glasses follow. */
@@ -140,6 +147,58 @@ export function nowInner(list: Checklist, state: RunState, locale: Locale): stri
     ${cards.length > 0 ? `<h2 class="strip-title">${esc(x("p.stripTitle"))}</h2><div class="strip">${cards.join("")}</div>` : (empty ? "" : `<p class="hint">${esc(x("p.stripEmpty"))}</p>`)}`;
 }
 
+const WEEK_GLYPH: Record<WeekDot, string> = { done: "●", today: "◎", missed: "×", open: "○", off: "·" };
+
+/** Monday to Sunday as small marks, with the weekday under each. */
+function weekStrip(week: readonly WeekDot[], locale: Locale): string {
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  return `<span class="week">${week.map((dot, index) =>
+    `<i class="d-${dot}" title="${esc(dayName(locale, order[index] ?? 0))}">${WEEK_GLYPH[dot]}<small>${esc(dayName(locale, order[index] ?? 0).slice(0, 2))}</small></i>`).join("")}</span>`;
+}
+
+/** "Heute": today's routines with time, state, streak and the week; every list can be put on the glasses. */
+export function todayInner(data: FlowListData, log: DoneLog, activeId: string | null, locale: Locale, now = Date.now()): string {
+  const x = (key: string, vars: Record<string, string | number> = {}): string => t(locale, key, vars);
+  const rows = todayRows(data.lists, log, now).filter((row) => row.stats !== null);
+  if (rows.length === 0) return `<section class="card today"><h2>${esc(x("p.todayTitle"))}</h2><p class="hint">${esc(x("p.todayNone"))}</p></section>`;
+  const due = rows.filter((row) => row.due);
+  const open = due.filter((row) => !row.doneToday).length;
+  const summary = due.length === 0 ? x("p.todayFree") : open === 0 ? x("p.todayAll") : x("p.todayLeft", { n: open });
+  const items = rows.map((row) => {
+    const stats = row.stats!;
+    const when = row.due ? (row.doneToday ? x("p.doneToday") : stats.routine.time ? x("p.dueAt", { time: stats.routine.time }) : "") : x("p.notToday");
+    const running = row.list.id === activeId;
+    const meta = [formatSchedule(stats.routine, locale), x("p.streak", { n: stats.streak }), x("p.best", { n: Math.max(stats.best, stats.streak) }), x("p.week", { done: stats.weekDone, due: stats.weekDue })];
+    return `<li class="routine${row.doneToday ? " done" : ""}${row.due ? "" : " off"}">
+      <div class="r-head"><b>${esc(row.list.title)}</b><em>${esc(when)}</em></div>
+      <div class="r-meta">${meta.map((part) => `<span>${esc(part)}</span>`).join("")}</div>
+      ${weekStrip(stats.week, locale)}
+      ${running ? `<span class="r-running">● ${esc(x("p.running"))}</span>` : `<button type="button" class="run-list" data-id="${esc(row.list.id)}">${esc(x("p.run"))}</button>`}
+    </li>`;
+  });
+  return `<section class="card today"><h2>${esc(x("p.todayTitle"))}</h2><p class="hint">${esc(summary)}</p><ul class="routines">${items.join("")}</ul></section>`;
+}
+
+/** The repeat editor of one list: weekday boxes, a time, three quick choices. */
+export function repeatEditor(list: Checklist, locale: Locale): string {
+  const x = (key: string): string => t(locale, key);
+  const routine = list.routine;
+  const days = new Set(routine?.days ?? []);
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  return `<details class="repeat" data-list="${esc(list.id)}">
+    <summary>${esc(x("p.repeat"))}: ${esc(routine ? formatSchedule(routine, locale) : x("p.repeatOff"))}</summary>
+    <div class="days">${order.map((day) => `<label><input type="checkbox" class="day" data-day="${day}" ${days.has(day) ? "checked" : ""} />${esc(dayName(locale, day))}</label>`).join("")}</div>
+    <label>${esc(x("p.time"))} <input type="time" class="time" value="${esc(routine?.time ?? "")}" /></label>
+    <div class="presets">
+      <button type="button" class="preset" data-preset="daily">${esc(x("p.daily"))}</button>
+      <button type="button" class="preset" data-preset="workdays">${esc(x("p.workdays"))}</button>
+      <button type="button" class="preset" data-preset="weekend">${esc(x("p.weekend"))}</button>
+      <button type="button" class="preset" data-preset="off">${esc(x("p.noRepeat"))}</button>
+    </div>
+    <p class="hint">${esc(x("p.repeatHint"))}</p>
+  </details>`;
+}
+
 /** First-run checklist: pure, so tests can read it. */
 export function setupInner(data: FlowListData, locale: Locale): string {
   const x = (key: string): string => t(locale, key);
@@ -177,10 +236,13 @@ export function mountPhoneUi(ports: PhoneUiPorts): PhoneUi {
   // would compute the next change from a stale state and undo the previous one.
   const render = (keepDraft = true): void => {
     const draft = keepDraft ? readDraft(root) : null;
+    // An open "Wiederholen" box stays open while its days are ticked one by one.
+    const openRepeat = new Set([...(root.querySelectorAll?.<HTMLElement>("details.repeat[open]") ?? [])].map((box) => box.dataset["list"] ?? ""));
     if (document.documentElement) document.documentElement.lang = locale;
-    root.innerHTML = template(ports.getData(), run(), notice, locale);
+    root.innerHTML = template(ports.getData(), run(), notice, locale, ports.getLog?.() ?? {});
     notice = "";
     if (draft) writeDraft(root, draft);
+    root.querySelectorAll?.<HTMLDetailsElement>("details.repeat").forEach((box) => { if (openRepeat.has(box.dataset["list"] ?? "")) box.open = true; });
     applyTab(root, tab);
     root.querySelectorAll<HTMLButtonElement>("[data-tab-go]").forEach((button) => {
       button.addEventListener("click", () => {
@@ -191,6 +253,7 @@ export function mountPhoneUi(ports: PhoneUiPorts): PhoneUi {
       });
     });
     wire(root, ports.getData, commit, (message) => { notice = message; render(); }, locale, ports.restartRun);
+    wireToday(root, ports.runList);
     root.querySelector<HTMLSelectElement>("#language")?.addEventListener("change", (event) => {
       const value = (event.target as HTMLSelectElement).value;
       if (value !== "de" && value !== "en") return;
@@ -220,6 +283,9 @@ export function mountPhoneUi(ports: PhoneUiPorts): PhoneUi {
       const live = root.querySelector<HTMLElement>("#now-live");
       // An unchanged part is not touched, so the page never jumps.
       if (live && live.innerHTML !== html) live.innerHTML = html;
+      const todayHtml = todayInner(ports.getData(), ports.getLog?.() ?? {}, list.id || null, locale);
+      const today = root.querySelector<HTMLElement>("#today-live");
+      if (today && today.innerHTML !== todayHtml) { today.innerHTML = todayHtml; wireToday(today, ports.runList); }
       const pill = root.querySelector<HTMLElement>("#pill");
       if (pill) {
         const shown = pillOf(activeList(ports.getData()), locale);
@@ -246,7 +312,14 @@ function writeDraft(root: HTMLElement, draft: Map<string, string>): void {
   }
 }
 
-function template(data: FlowListData, runState: PhoneRun, notice: string, locale: Locale): string {
+/** The buttons of the "Heute" card put a list on the glasses. */
+function wireToday(root: HTMLElement, runList: ((id: string) => void) | undefined): void {
+  root.querySelectorAll<HTMLButtonElement>(".run-list").forEach((button) => {
+    button.addEventListener("click", () => { const id = button.dataset["id"]; if (id) runList?.(id); });
+  });
+}
+
+function template(data: FlowListData, runState: PhoneRun, notice: string, locale: Locale, log: DoneLog): string {
   const s = data.settings;
   const L = (key: string, vars: Record<string, string | number> = {}): string => t(locale, key, vars);
   const active = activeList(data);
@@ -264,6 +337,7 @@ function template(data: FlowListData, runState: PhoneRun, notice: string, locale
   ${notice ? '<p class="notice">' + escapeHtml(notice) + "</p>" : ""}
 
   <div class="tab" data-tab="now" id="now">
+    <div id="today-live">${todayInner(data, log, runState.list.id || null, locale)}</div>
     <div id="now-live">${nowInner(runState.list, runState.state, locale)}</div>
     ${runState.list.steps.length > 0 ? `<button id="restart" type="button" class="big">${esc(L("p.restart"))}</button>` : ""}
   </div>
@@ -280,6 +354,7 @@ function template(data: FlowListData, runState: PhoneRun, notice: string, locale
               ${list.id === active?.id ? "checked" : ""} />
             <span>${esc(list.title)} <em>(${L("p.steps", { n: list.steps.length })})</em></span>
           </label>
+          ${repeatEditor(list, locale)}
           <span class="row-actions">
             <button type="button" class="export" data-id="${esc(list.id)}">${L("p.export")}</button>
             <button type="button" class="remove" data-id="${esc(list.id)}">${L("p.remove")}</button>
@@ -408,6 +483,34 @@ function wire(
   root.querySelectorAll<HTMLInputElement>('input[name="active"]').forEach((radio) => {
     radio.addEventListener("change", () => {
       if (radio.checked) commit({ ...current(), activeId: radio.value });
+    });
+  });
+
+  // Repeat: weekday boxes, time and quick choices write the routine at once.
+  root.querySelectorAll<HTMLElement>("details.repeat").forEach((box) => {
+    const id = box.dataset["list"];
+    if (!id) return;
+    const save = (routine: Routine | undefined): void => {
+      const list = current().lists.find((candidate) => candidate.id === id);
+      if (!list) return;
+      const next = setRoutine(current(), id, routine);
+      const saved = next.lists.find((candidate) => candidate.id === id)?.routine;
+      commit(next, { notice: saved ? t(locale, "p.routineSaved", { title: list.title, schedule: formatSchedule(saved, locale) }) : t(locale, "p.routineOff", { title: list.title }) });
+    };
+    const read = (): Routine | undefined => {
+      const days = [...box.querySelectorAll<HTMLInputElement>("input.day")].filter((input) => input.checked).map((input) => Number(input.dataset["day"]));
+      const time = box.querySelector<HTMLInputElement>("input.time")?.value ?? "";
+      if (days.length === 0) return undefined;
+      return time ? { days, time } : { days };
+    };
+    box.querySelectorAll<HTMLInputElement>("input.day, input.time").forEach((input) => input.addEventListener("change", () => save(read())));
+    box.querySelectorAll<HTMLButtonElement>("button.preset").forEach((button) => {
+      button.addEventListener("click", () => {
+        const preset = button.dataset["preset"];
+        const time = box.querySelector<HTMLInputElement>("input.time")?.value ?? "";
+        const days = preset === "daily" ? EVERY_DAY : preset === "workdays" ? WORKDAYS : preset === "weekend" ? WEEKEND : null;
+        save(days === null ? undefined : time ? { days, time } : { days });
+      });
     });
   });
 

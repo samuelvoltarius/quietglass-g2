@@ -7,6 +7,8 @@
  * with a single number.
  */
 
+import type { Routine } from "../routine/routine";
+
 export type StepKind = "normal" | "optional" | "critical" | "choice";
 
 export interface Choice {
@@ -33,6 +35,8 @@ export interface Checklist {
   readonly steps: readonly Step[];
   /** Free-form, shown on the phone only. */
   readonly description?: string;
+  /** Set when the list is a routine: it comes back on these weekdays and starts fresh every day. */
+  readonly routine?: Routine;
 }
 
 export const EMPTY_CHECKLIST: Checklist = { id: "", title: "", steps: [] };

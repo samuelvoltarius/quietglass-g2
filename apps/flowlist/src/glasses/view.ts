@@ -42,6 +42,8 @@ export interface ViewOptions {
    * hangs under the start page (QUS v1: 2× goes one level up, only the start page asks the exit dialog).
    */
   readonly end?: "back" | "exit";
+  /** A routine finished today: its streak and best, shown first on the finished page. */
+  readonly streak?: { readonly n: number; readonly best: number } | null;
 }
 
 /** Name in the header: `FLOWLIST · state`. */
@@ -91,10 +93,11 @@ export function buildView(
   }
 
   const sideMenu = options.sideMenu === true;
-  if (isFinished(state)) return finishedView(list, state, now, width, locale, options.armed ?? null, sideMenu, end);
+  const streak = options.streak ?? null;
+  if (isFinished(state)) return finishedView(list, state, now, width, locale, options.armed ?? null, sideMenu, end, streak);
 
   const step = currentStep(list, state);
-  if (!step) return finishedView(list, state, now, width, locale, options.armed ?? null, sideMenu, end);
+  if (!step) return finishedView(list, state, now, width, locale, options.armed ?? null, sideMenu, end, streak);
 
   // A critical step states plainly that it wants a second tap. Never rely on
   // the user noticing a subtle marker for something that matters.
@@ -153,14 +156,20 @@ function helpView(locale: Locale, width: number): FlowView {
   };
 }
 
-function finishedView(list: Checklist, state: RunState, now: number, width: number, locale: Locale, armed: Armed | null, sideMenu: boolean, end: "back" | "exit"): FlowView {
+function finishedView(
+  list: Checklist, state: RunState, now: number, width: number, locale: Locale, armed: Armed | null, sideMenu: boolean, end: "back" | "exit",
+  streak: { readonly n: number; readonly best: number } | null,
+): FlowView {
   const restartArmed = armed === "restart";
   const backArmed = armed === "back";
   const p = progress(list, state);
-  const body = [t(locale, "g.doneCount", { done: p.done, total: p.total })];
+  const body = streak && streak.n > 0 ? [t(locale, "g.streakLine", { n: streak.n, best: Math.max(streak.best, streak.n) })] : [];
+  // Of the required steps (the denominator): optional steps done on the way do not push it past the total.
+  const requiredDone = requiredSteps(list).filter((step) => state.status[step.id] === "done").length;
+  body.push(t(locale, "g.doneCount", { done: requiredDone, total: p.total }));
   if (p.skipped > 0) body.push(t(locale, "g.skipped", { skipped: p.skipped }));
   body.push(t(locale, "g.took", { time: formatDuration(elapsedSeconds(state, now)) }));
-  body.push(t(locale, "g.otherList"));
+  if (body.length < MAX_BODY_ROWS) body.push(t(locale, "g.otherList"));
   return {
     header: headerOf(t(locale, restartArmed ? "g.s.restart" : backArmed ? "g.s.undo" : "g.s.done")),
     headline: t(locale, "g.done"),

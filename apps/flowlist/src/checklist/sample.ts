@@ -12,14 +12,46 @@ import type { Checklist } from "./model";
  * checklist and added again from the phone.
  */
 
-export const SAMPLE_IDS = ["sample-home", "sample-trip"] as const;
+export const SAMPLE_IDS = ["sample-morning", "sample-evening", "sample-home", "sample-trip"] as const;
+
+const DAILY = [0, 1, 2, 3, 4, 5, 6];
+const WORKDAYS = [1, 2, 3, 4, 5];
 
 const LISTS: Record<Locale, readonly Checklist[]> = {
   de: [
     {
+      id: "sample-morning",
+      title: "Morgenroutine",
+      description: "Beispiel-Routine (täglich 07:00) – ändern, umplanen oder entfernen.",
+      routine: { days: DAILY, time: "07:00" },
+      steps: [
+        { id: "water", text: "Ein Glas Wasser trinken", kind: "normal", section: "Aufwachen" },
+        { id: "bed", text: "Bett machen", kind: "normal", section: "Aufwachen" },
+        { id: "air", text: "Fenster auf, kurz lüften", kind: "normal", section: "Aufwachen" },
+        { id: "stretch", text: "5 Minuten dehnen", kind: "optional", section: "Körper", detail: "Nacken, Schultern, Rücken." },
+        { id: "teeth", text: "Zähne putzen", kind: "normal", section: "Körper" },
+        { id: "focus", text: "Die eine wichtigste Aufgabe für heute festlegen", kind: "normal", section: "Tag", detail: "Erst die, dann der Rest." },
+      ],
+    },
+    {
+      id: "sample-evening",
+      title: "Abendroutine",
+      description: "Beispiel-Routine (täglich 21:30) – ändern, umplanen oder entfernen.",
+      routine: { days: DAILY, time: "21:30" },
+      steps: [
+        { id: "plan", text: "Morgen planen: drei Dinge", kind: "normal", section: "Abschluss" },
+        { id: "charge", text: "Handy und Brille laden", kind: "critical", section: "Abschluss", detail: "Brille in die Ladehülle." },
+        { id: "bag", text: "Tasche für morgen packen", kind: "optional", section: "Abschluss" },
+        { id: "home", text: "Herd aus, Tür zu", kind: "normal", section: "Wohnung" },
+        { id: "read", text: "Bildschirm weg – 20 Minuten lesen", kind: "optional", section: "Ruhe" },
+        { id: "lights", text: "Licht aus", kind: "normal", section: "Ruhe" },
+      ],
+    },
+    {
       id: "sample-home",
       title: "Haus verlassen",
       description: "Beispiel – du kannst sie ändern, exportieren oder entfernen.",
+      routine: { days: WORKDAYS, time: "07:45" },
       steps: [
         { id: "windows", text: "Fenster zu", kind: "normal", section: "Wohnung" },
         {
@@ -77,9 +109,38 @@ const LISTS: Record<Locale, readonly Checklist[]> = {
   ],
   en: [
     {
+      id: "sample-morning",
+      title: "Morning routine",
+      description: "Example routine (daily 07:00) — edit it, reschedule it, or remove it.",
+      routine: { days: DAILY, time: "07:00" },
+      steps: [
+        { id: "water", text: "Drink a glass of water", kind: "normal", section: "Wake up" },
+        { id: "bed", text: "Make the bed", kind: "normal", section: "Wake up" },
+        { id: "air", text: "Open the window, air the room", kind: "normal", section: "Wake up" },
+        { id: "stretch", text: "Stretch for 5 minutes", kind: "optional", section: "Body", detail: "Neck, shoulders, back." },
+        { id: "teeth", text: "Brush your teeth", kind: "normal", section: "Body" },
+        { id: "focus", text: "Pick the one most important task of the day", kind: "normal", section: "Day", detail: "That first, then the rest." },
+      ],
+    },
+    {
+      id: "sample-evening",
+      title: "Evening routine",
+      description: "Example routine (daily 21:30) — edit it, reschedule it, or remove it.",
+      routine: { days: DAILY, time: "21:30" },
+      steps: [
+        { id: "plan", text: "Plan tomorrow: three things", kind: "normal", section: "Wrap up" },
+        { id: "charge", text: "Charge phone and glasses", kind: "critical", section: "Wrap up", detail: "Glasses into the charging case." },
+        { id: "bag", text: "Pack the bag for tomorrow", kind: "optional", section: "Wrap up" },
+        { id: "home", text: "Stove off, door locked", kind: "normal", section: "Home" },
+        { id: "read", text: "Screens away – read for 20 minutes", kind: "optional", section: "Calm" },
+        { id: "lights", text: "Lights off", kind: "normal", section: "Calm" },
+      ],
+    },
+    {
       id: "sample-home",
       title: "Leaving the house",
       description: "Example — edit it, export it, or remove it.",
+      routine: { days: WORKDAYS, time: "07:45" },
       steps: [
         { id: "windows", text: "Windows closed", kind: "normal", section: "Home" },
         {

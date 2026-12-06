@@ -3,6 +3,7 @@ import type { Checklist } from "../checklist/model";
 import type { RunState, StepStatus } from "../checklist/run";
 import { SAMPLE_IDS, sampleChecklists } from "../checklist/sample";
 import type { Locale } from "../i18n";
+import { dayKey, normalizeRoutine, type Routine } from "../routine/routine";
 
 /**
  * Everything FlowList stores lives in the Even app's per-app storage on the
@@ -80,6 +81,18 @@ export function addSamples(data: FlowListData, locale: Locale): FlowListData {
   return next;
 }
 
+function withRoutine(routine: Routine | undefined): { routine?: Routine } {
+  return routine === undefined ? {} : { routine };
+}
+
+/** Makes a list a routine (or a plain list again with `undefined`). */
+export function setRoutine(data: FlowListData, id: string, routine: Routine | undefined): FlowListData {
+  const list = data.lists.find((l) => l.id === id);
+  if (!list) return data;
+  const { routine: _old, ...rest } = list;
+  return upsertList(data, { ...rest, ...withRoutine(routine === undefined ? undefined : normalizeRoutine(routine)) });
+}
+
 export function setSettings(data: FlowListData, patch: Partial<FlowListSettings>): FlowListData {
   return { ...data, settings: { ...data.settings, ...patch } };
 }
@@ -121,6 +134,7 @@ export function parseData(raw: string): FlowListData {
           title: typeof l.title === "string" ? l.title : "Untitled checklist",
           steps: l.steps,
           ...(typeof l.description === "string" ? { description: l.description } : {}),
+          ...withRoutine(normalizeRoutine(l.routine)),
         });
       }
     }
@@ -195,6 +209,9 @@ export function restoreRun(raw: string, list: Checklist, now = Date.now()): RunS
     }
     const history = Array.isArray(state.history) ? state.history.filter((id): id is string => typeof id === "string" && ids.has(id)) : [];
     const startedAt = typeof state.startedAt === "number" ? state.startedAt : now;
+    // A routine starts fresh every day: yesterday's finished or untouched run does not carry over. One left in the
+    // middle (an evening routine running past midnight) is kept, like the clock in main.ts does (rollDay).
+    if (list.routine && dayKey(startedAt) !== dayKey(now) && (currentId === null || history.length === 0)) return null;
     const finishedAt = typeof state.finishedAt === "number" ? state.finishedAt : null;
     return {
       listId: list.id,

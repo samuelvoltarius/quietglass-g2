@@ -1,6 +1,6 @@
 import { waitForEvenAppBridge, type EvenAppBridge } from "@evenrealities/even_hub_sdk";
 import { EMPTY_CHECKLIST, indexOfStep, type Checklist } from "./checklist/model";
-import { startRun, type RunState } from "./checklist/run";
+import { isFinished, startRun, type RunState } from "./checklist/run";
 import { dispatch, dispatchMenu, MENU, type Armed, type DispatchResult } from "./input/dispatch";
 import { gestureFromEvent, menuItemIdFromEvent } from "./input/gestures";
 import { buildView, progressBarFor, type FlowView } from "./glasses/view";
@@ -8,7 +8,10 @@ import { sameView } from "./glasses/diff";
 import {
   COCKPIT_TILES, createCockpitPage, createPage, createTextPage, forgetPage, guardedTileSend, sendProgressBar, sendStepImage, updatePage, type MenuSpec,
 } from "./glasses/render";
-import { startRows, startView, tasksView } from "./glasses/screens";
+import { startRows, startView, tasksView, todayView, type TodaySummary } from "./glasses/screens";
+import { loadLog, markDone, pruneLog, saveLog, type DoneLog } from "./routine/log";
+import { dayKey } from "./routine/routine";
+import { routineForNow, statsOf, todayCount, todayRows } from "./routine/today";
 import { cockpitModel, modelKey, type CockpitModel } from "./cockpit/model";
 import { composeCockpit } from "./cockpit/compose";
 import { createTileSender } from "./screen/sender";
@@ -23,6 +26,7 @@ import { createExitRequest, isBackSignal } from "./exit";
 import { resolveLocale, rememberLocale, setLocale, type Locale } from "./i18n";
 import { t } from "./messages";
 import { parseUi, UI_KEY, type SavedUi, type Screen } from "./ui-state";
+import { demoBridge, demoLog, isDemo } from "./demo";
 
 /**
  * The glasses' side menu (QIS v1.2). Off: its clicks never reach the app on the real glasses, and while a page
@@ -43,19 +47,24 @@ export const ARM_MS = 4000;
 const HELP_GUARD_MS = 400;
 
 async function boot(): Promise<void> {
-  const bridge: EvenAppBridge = await waitForEvenAppBridge();
+  const demo = isDemo();
+  // The simulator showcase (?demo=1) runs on storage that forgets everything (src/demo.ts).
+  const bridge: EvenAppBridge = demo ? demoBridge(await waitForEvenAppBridge()) : await waitForEvenAppBridge();
 
   let locale: Locale = await resolveLocale(bridge);
   setLocale(locale);
   let data: FlowListData = await load(bridge, locale);
+  /** The days each list was run to the end: streaks and today's plan come from here. */
+  let log: DoneLog = demo ? demoLog(Date.now()) : await loadLog(bridge);
   let list: Checklist = activeList(data) ?? EMPTY_CHECKLIST;
   // After the phone was locked for a while the Even app starts FlowList anew;
-  // the run continues at the step where it was left.
+  // the run continues at the step where it was left (a routine only on the same day).
   let state: RunState = restoreRun(await loadRun(bridge), list) ?? startRun(list);
 
   let screen: Screen = "start";
   let startCursor = 0;
   let taskCursor = 0;
+  let todayCursor = 0;
   {
     const ui = parseUi((await bridge.getLocalStorage(UI_KEY).catch(() => "")) ?? "");
     startCursor = ui.startCursor ?? 0;
@@ -100,8 +109,21 @@ async function boot(): Promise<void> {
 
   let measureText: Measure | null = null;
   const measure: Measure = (text, size) => (measureText ??= browserMeasure())(text, size);
+  /** What the "Heute" entry of the start page says. */
+  const todaySummary = (now: number): TodaySummary => {
+    const count = todayCount(data.lists, log, now);
+    const stats = statsOf(list, log, now);
+    return { ...count, lists: data.lists.length, ...(stats ? { streak: stats.streak } : {}) };
+  };
+  /** A routine finished today: its streak, for the finished page (computed only there). */
+  const finishedStreak = (): { n: number; best: number } | null => {
+    if (!isFinished(state) || !list.routine) return null;
+    const stats = statsOf(list, log, Date.now());
+    return stats && stats.doneToday ? { n: stats.streak, best: stats.best } : null;
+  };
   const currentView = (): FlowView =>
     buildView(list, state, {
+      streak: finishedStreak(),
       showNext: data.settings.showNext,
       lineWidth: data.settings.lineWidth,
       locale,
@@ -150,14 +172,19 @@ async function boot(): Promise<void> {
   /** Everything on the glasses for one moment. */
   const currentScene = (now: number): Scene => {
     if (list.steps.length === 0) screen = "start";
-    if (screen === "cockpit") return { kind: "cockpit", model: cockpitModel({ list, state, now, locale }) };
+    if (screen === "cockpit") return { kind: "cockpit", model: cockpitModel({ list, state, now, locale, stats: statsOf(list, log, now) }) };
+    if (screen === "today") {
+      const rows = todayRows(data.lists, log, now);
+      todayCursor = Math.min(todayCursor, Math.max(0, rows.length - 1));
+      return { kind: "text", view: todayView(rows, list.id || null, todayCursor, locale) };
+    }
     if (screen === "tasks") {
       taskCursor = Math.min(taskCursor, Math.max(0, list.steps.length - 1));
       return { kind: "text", view: tasksView(list, state, taskCursor, locale) };
     }
     if (screen === "run") return { kind: "run", view: currentView() };
     startCursor = Math.min(startCursor, Math.max(0, startRows(list).length - 1));
-    return { kind: "text", view: startView(list, state, startCursor, locale) };
+    return { kind: "text", view: startView(list, state, startCursor, locale, todaySummary(now)) };
   };
 
   /** The page on the glasses is gone or unknown: the next draw builds it the way of the first one. */
@@ -283,15 +310,62 @@ async function boot(): Promise<void> {
 
   /**
    * Applies data saved on the phone. Only a different checklist starts a new
-   * run: toggling a display setting mid-task must not throw away the steps
-   * already done.
+   * run: toggling a display setting or making the list a routine mid-task must
+   * not throw away the steps already done.
    */
   const applyData = (next: FlowListData): void => {
     const nextList = activeList(next) ?? EMPTY_CHECKLIST;
     if (nextList === list) { lastView = null; return; }
+    if (nextList.id === list.id && nextList.steps === list.steps) { list = nextList; lastView = null; return; }
     restart();
     if (nextList.steps.length === 0) screen = "start";
   };
+
+  const persistLog = (): void => {
+    void saveLog(bridge, log).catch((error: unknown) => console.warn("[flowlist] saving the log failed:", error));
+  };
+
+  /** Puts another list on the glasses (from "Heute" or the phone): a fresh run, saved as the active list. */
+  const switchTo = (id: string): void => {
+    const next = data.lists.find((candidate) => candidate.id === id);
+    if (!next) return;
+    if (next.id === list.id) return;
+    data = { ...data, activeId: next.id };
+    void save(bridge, data).catch((error: unknown) => console.warn("[flowlist] saving failed:", error));
+    list = next;
+    state = startRun(list);
+    armed = null;
+    lastView = null;
+    persistRun();
+  };
+
+  /**
+   * A routine starts fresh on a new day. A run left open overnight in the middle is kept (it is
+   * someone's evening routine running past midnight); a finished or untouched one starts over.
+   */
+  const rollDay = (now = Date.now()): boolean => {
+    if (!list.routine || dayKey(state.startedAt) === dayKey(now)) return false;
+    if (!isFinished(state) && state.history.length > 0) return false;
+    state = startRun(list, now);
+    lastView = null;
+    persistRun();
+    return true;
+  };
+
+  /**
+   * Opening FlowList puts the routine that is due now on the glasses - unless a list is in the
+   * middle of a run, which is never pulled away.
+   */
+  const autoPick = (now = Date.now()): boolean => {
+    const pick = routineForNow(data.lists, log, now);
+    if (!pick || pick.id === list.id) return false;
+    if (!isFinished(state) && state.history.length > 0) return false;
+    switchTo(pick.id);
+    startCursor = 0;
+    return true;
+  };
+  rollDay();
+  autoPick();
 
   await draw();
 
@@ -299,7 +373,7 @@ async function boot(): Promise<void> {
   /** Only the elapsed-time readout changes on its own; it pauses while the app is in the background. */
   const startClock = (): void => {
     if (clock !== undefined || closed) return;
-    clock = setInterval(() => { if (expireArm()) persistRun(); void draw(); }, CLOCK_MS);
+    clock = setInterval(() => { if (expireArm()) persistRun(); if (rollDay()) phone?.refreshLive(); void draw(); }, CLOCK_MS);
   };
   const stopClock = (): void => {
     if (clock !== undefined) clearInterval(clock);
@@ -357,8 +431,15 @@ async function boot(): Promise<void> {
   /** Applies what a gesture or a menu click decided. */
   const applyResult = (result: DispatchResult, now: number): void => {
     const wasConfirming = state.awaitingConfirm;
+    const wasFinished = isFinished(state);
     const changed = result.state !== state;
     if (changed) { state = result.state; persistRun(); }
+    if (changed && !wasFinished && isFinished(state) && list.id) {
+      // Run to the end: today counts for the streak.
+      // The day the run began counts (an evening routine finished after midnight belongs to the evening).
+      const next = markDone(log, list.id, dayKey(state.startedAt));
+      if (next !== log) { log = next; persistLog(); }
+    }
     if (state.awaitingConfirm && !wasConfirming) armedAt = now;
 
     for (const effect of result.effects) {
@@ -386,8 +467,8 @@ async function boot(): Promise<void> {
         if (row.kind === "run") enterRun();
         else if (row.kind === "cockpit") go("cockpit");
         else {
-          taskCursor = Math.max(0, indexOfStep(list, state.currentId ?? ""));
-          go("tasks");
+          todayCursor = Math.max(0, todayRows(data.lists, log, Date.now()).findIndex((candidate) => candidate.list.id === list.id));
+          go("today");
         }
         break;
       }
@@ -407,11 +488,41 @@ async function boot(): Promise<void> {
     void draw();
   };
 
-  /** The overview image: tap goes on to the run, 2× back to the start page; nothing else does anything. */
+  /** The overview image: tap goes on to the run, a swipe opens the step list, 2× back to the start page. */
   const onCockpit = (gesture: string): void => {
     if (gesture === "click") enterRun();
     else if (gesture === "doubleClick") go("start");
-    else return;
+    else if ((gesture === "scrollUp" || gesture === "scrollDown") && list.steps.length > 0) {
+      taskCursor = Math.max(0, indexOfStep(list, state.currentId ?? ""));
+      go("tasks");
+    } else return;
+    void draw();
+  };
+
+  /** Today's plan: swipe moves the dot, tap runs the list under it, 2× back to the start page. */
+  const onToday = (gesture: string): void => {
+    const rows = todayRows(data.lists, log, Date.now());
+    switch (gesture) {
+      case "click": {
+        const row = rows[todayCursor];
+        if (!row) return;
+        switchTo(row.list.id);
+        enterRun();
+        phone?.refreshLive();
+        break;
+      }
+      case "scrollUp":
+        todayCursor = Math.max(0, todayCursor - 1);
+        break;
+      case "scrollDown":
+        todayCursor = Math.min(Math.max(0, rows.length - 1), todayCursor + 1);
+        break;
+      case "doubleClick":
+        go("start");
+        break;
+      default:
+        return;
+    }
     void draw();
   };
 
@@ -428,7 +539,7 @@ async function boot(): Promise<void> {
         taskCursor = Math.min(Math.max(0, list.steps.length - 1), taskCursor + 1);
         break;
       case "doubleClick":
-        go("start");
+        go("cockpit");
         break;
       default:
         return;
@@ -445,6 +556,8 @@ async function boot(): Promise<void> {
     if (isBackSignal(event)) requestExit.back();
     if (lifecycle === "foreground") {
       backgrounded = false;
+      rollDay();
+      if (autoPick()) phone?.refreshLive();
       forgetDrawn();
       startClock();
       void draw();
@@ -476,6 +589,7 @@ async function boot(): Promise<void> {
 
     if (screen === "start") { onStart(gesture.gesture); return; }
     if (screen === "cockpit") { onCockpit(gesture.gesture); return; }
+    if (screen === "today") { onToday(gesture.gesture); return; }
     if (screen === "tasks") { onTasks(gesture.gesture); return; }
 
     // The help page (R1-ring extra) is a subpage: tap, hold or 2× go back; swipes change nothing there.
@@ -508,11 +622,20 @@ async function boot(): Promise<void> {
     setData: async (next) => {
       data = next;
       applyData(next);
+      const pruned = pruneLog(log, next.lists.map((candidate) => candidate.id));
+      if (pruned !== log) { log = pruned; persistLog(); }
       await save(bridge, next);
       await draw();
       phone?.refreshLive();
     },
     getRun: () => ({ list, state }),
+    getLog: () => log,
+    runList: (id) => {
+      switchTo(id);
+      go("run");
+      void draw();
+      phone?.refreshLive();
+    },
     restartRun: () => {
       restart();
       void draw();

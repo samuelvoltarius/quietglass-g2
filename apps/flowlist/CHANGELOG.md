@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.7.0] — 2026-12-06
+
+### Neu: Routinen (FlowList wird zum Tagesbegleiter)
+
+- **Jede Liste kann eine Routine sein**: am Handy unter Aufgaben → „Wiederholen“ Wochentage (Mo–So, Schnellwahl Täglich / Mo–Fr / Wochenende) und optional eine Uhrzeit wählen. In Textlisten geht das mit einer Zeile `@ täglich 07:00`, `@ Mo-Fr 06:30` oder `@ mon, wed, fri 18:00` (Deutsch und Englisch); exportierte Pakete tragen die Routine mit.
+- **Eine Routine startet jeden Tag frisch.** Ein fertiger oder unberührter Lauf von gestern beginnt heute von vorn; eine Abendroutine, die über Mitternacht läuft, bleibt stehen und zählt für den Abend.
+- **Serie und Rekord**: Wer eine Routine bis zum Ende abhakt, verlängert die Serie (fällige Tage in Folge; Tage, an denen sie nicht dran ist, zählen nicht). Ein noch offener heutiger Tag bricht die Serie nicht. Die Tage liegen nur am Handy (`quietglass.flowlist.log.v1`), getrennt von den Listen.
+- **Brille, Startseite**: `Ablauf · Morgenroutine · 3/6`, `Heute · 1 von 3 erledigt`, `Übersicht · Serie 12`.
+- **Brille, neue Seite „Heute“**: die heute fälligen Routinen nach Uhrzeit (`erledigt` / `offen` / `Serie 5`), darunter alle übrigen Listen. Tippen startet die Liste – **Listen wechseln geht jetzt ohne Handy**.
+- **Beim Öffnen kommt die Routine, die gerade dran ist** (Morgenroutine verpasst, jetzt Abend → Abendroutine). Eine Liste mitten im Ablauf wird nie weggenommen.
+- **Übersicht (Cockpit)** einer Routine: Zellen Schritt, Erledigt, Serie, Rekord, Woche (`4/5`), Nächste; unter dem Ring ein **Wochenstreifen Mo–So** (erledigt = voll, heute = Doppelrahmen, verpasst = Punkt, frei = Strich). Hauptzeile `HEUTE ERLEDIGT`, sobald der Tag geschafft ist. Wischen auf der Übersicht öffnet die Schrittliste (bisher eigener Startseiten-Eintrag), 2× dort geht zurück zur Übersicht.
+- **Fertig-Seite**: `6. Tag in Folge · Rekord 6`.
+- **Handy, Jetzt**: Karte „Heute“ mit jeder Routine (Zeitplan, Serie, Rekord, Woche, Wochenpunkte Mo–So) und „Auf die Brille“.
+- **Neue Beispiele**: Morgenroutine (täglich 07:00) und Abendroutine (täglich 21:30); „Haus verlassen“ ist jetzt eine Mo–Fr-Routine. Wer schon Listen hat, holt sie unter Aufgaben → „Beispiel-Listen hinzufügen“.
+- Simulator-Schaufenster `?demo=1`: Beispiel-Listen mit ausgedachtem Verlauf, liest und schreibt keinen Speicher (Quelle der Store-Bilder).
+
+### Behoben
+
+- Fertig-Seite zählte erledigte optionale Schritte mit („6 von 4 erledigt“); jetzt nur die Pflichtschritte.
+
+### Unverändert
+
+- `SIDE_MENU = false`, Beenden-Dialog (`src/exit.ts`), nirgends „Halten“ angeboten, `bounded()`-Zeitlimits, erste Seite = Rebuild + Create. Kein Netzwerk, keine Berechtigungen.
+
 ## [0.6.3] — 2026-10-21
 
 ### Geändert (Halten kommt am Bügel nie an)

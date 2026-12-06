@@ -158,11 +158,12 @@ describe("glasses copy fits the display", () => {
 });
 
 describe("first run", () => {
-  it("installs both example lists in the device language, the first one active", () => {
+  it("installs the example routines and lists in the device language, the first one active", () => {
     const de = firstRunData("de");
-    expect(de.lists.map((l) => l.title)).toEqual(["Haus verlassen", "Reise packen"]);
-    expect(de.activeId).toBe("sample-home");
-    expect(firstRunData("en").lists.map((l) => l.title)).toEqual(["Leaving the house", "Packing for a trip"]);
+    expect(de.lists.map((l) => l.title)).toEqual(["Morgenroutine", "Abendroutine", "Haus verlassen", "Reise packen"]);
+    expect(de.activeId).toBe("sample-morning");
+    expect(firstRunData("en").lists.map((l) => l.title)).toEqual(["Morning routine", "Evening routine", "Leaving the house", "Packing for a trip"]);
+    expect(de.lists.map((l) => l.routine?.time ?? null)).toEqual(["07:00", "21:30", "07:45", null]);
   });
 
   it("keeps the German and English examples structurally identical", () => {
@@ -173,6 +174,7 @@ describe("first run", () => {
       expect(list.steps.map((s) => [s.id, s.kind, s.choices?.map((c) => c.goto)]))
         .toEqual(other.steps.map((s) => [s.id, s.kind, s.choices?.map((c) => c.goto)]));
       expect(danglingJumps(list)).toEqual([]);
+      expect(list.routine).toEqual(other.routine);
     });
   });
 
@@ -189,14 +191,14 @@ describe("first run", () => {
     const removed = removeList(firstRunData("de"), "sample-trip");
     expect(samplesMissing(removed)).toBe(true);
     const restored = addSamples(removed, "de");
-    expect(restored.lists.map((l) => l.id)).toEqual(["sample-home", "sample-trip"]);
+    expect(restored.lists.map((l) => l.id)).toEqual(["sample-morning", "sample-evening", "sample-home", "sample-trip"]);
     expect(samplesMissing(restored)).toBe(false);
     // Lists already there are left alone.
     expect(restored.lists[0]).toBe(removed.lists[0]);
   });
 
   it("starts a finished list again only on the second tap", () => {
-    const list = sampleChecklists("en")[0]!;
+    const list = sampleChecklists("en").find((l) => l.id === "sample-home")!;
     let state = startRun(list, 0);
     while (state.currentId) {
       const step = currentStep(list, state)!;

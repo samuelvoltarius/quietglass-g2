@@ -1,6 +1,12 @@
 # FlowList
 
-**Quietglass** · Hands-free checklists and workflows for Even Realities G2 smart glasses.
+**Quietglass** · Hands-free checklists and daily routines for Even Realities G2 smart glasses.
+
+> **New in 0.7 — Routines.** Any list can repeat on chosen weekdays at a time of day
+> (`@ daily 07:00` in a text list, or "Repeat" on the phone). A routine starts fresh every day,
+> FlowList counts your streak and best, the glasses get a **Today** page (due routines first, tap
+> to switch lists without the phone), the overview shows streak, best and a Monday–Sunday week
+> strip, and opening FlowList puts the routine that is due now on the glasses.
 
 > **Auf Deutsch, kurz:** FlowList zeigt dir eine Checkliste auf der Brille –
 > immer nur den aktuellen Schritt. Ein Tippen an die Brille hakt ihn ab. Kein

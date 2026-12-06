@@ -124,7 +124,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 /* Lists */
 .scripts { list-style: none; margin: 0; padding: 0; }
 .scripts li {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
   padding: 10px 0; border-bottom: 1px solid var(--line);
 }
 .scripts li:last-child { border-bottom: 0; }
@@ -184,3 +184,30 @@ details.fold > :not(summary) { animation: tab-in 0.18s ease-out; }
 .tabbar button.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .tabbar button.on span { filter: none; opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .tab, details.fold > :not(summary) { animation: none; } }
+
+/* Heute: today's routines, streaks and the week (0.7.0) */
+.today .routines { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
+.today .routine { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 6px; }
+.today .routine.done { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.today .routine.off { opacity: 0.7; }
+.today .r-head { display: flex; align-items: baseline; gap: 8px; }
+.today .r-head b { font-size: 17px; }
+.today .r-head em { margin-left: auto; font-style: normal; font-size: 13px; color: var(--muted); }
+.today .routine.done .r-head em { color: var(--accent); }
+.today .r-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; color: var(--muted); }
+.today .week { display: flex; gap: 6px; }
+.today .week i { font-style: normal; display: grid; justify-items: center; width: 30px; font-size: 16px; line-height: 1.1; color: var(--muted); }
+.today .week i small { font-size: 10px; }
+.today .week i.d-done { color: var(--accent); }
+.today .week i.d-today { color: var(--text); font-weight: 700; }
+.today .r-running { font-size: 13px; color: var(--accent); }
+.today .run-list { justify-self: start; }
+
+/* Wiederholen: one list's routine */
+.scripts details.repeat { flex-basis: 100%; order: 3; margin: 0 0 2px; }
+details.repeat > summary { font-size: 14px; }
+details.repeat .days { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+details.repeat .days label { display: inline-flex; align-items: center; gap: 4px; margin: 0; font-size: 14px; }
+details.repeat .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+details.repeat input.time { margin-left: 6px; }
+details.repeat .presets button, .today .run-list { min-height: 36px; padding: 6px 14px; font-size: 14px; }

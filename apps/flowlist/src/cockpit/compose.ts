@@ -2,6 +2,7 @@ import { createFrame, type Frame } from "../screen/frame";
 import { circle, dashedLine, fillRect, strokeRect } from "../screen/draw";
 import { drawText, fitFont, fitText, type Font, type TextBackend } from "../screen/text";
 import type { CockpitBar, CockpitCell, CockpitModel, Tone } from "./model";
+import type { WeekDot } from "../routine/routine";
 
 /**
  * The cockpit view (QUS v1): the whole display as one frame, sent as four
@@ -128,12 +129,33 @@ export function ringSegments(count: number): { from: number; to: number }[] {
   return Array.from({ length: count }, (_, index) => ({ from: (index * whole) / count + gap / 2, to: ((index + 1) * whole) / count - gap / 2 }));
 }
 
+/** The week strip under the ring of a routine: Monday to Sunday, 7 boxes. */
+export const WEEK = { y: 194, size: 14, pitch: 22 } as const;
+
+/** done = solid, today (open) = bright double frame, missed = a small mark, open later = faint frame, off = a dash. */
+function drawWeek(frame: Frame, week: readonly WeekDot[]): void {
+  const width = WEEK.pitch * 6 + WEEK.size;
+  const left = RING.x - Math.round(width / 2);
+  week.forEach((dot, index) => {
+    const x = left + index * WEEK.pitch;
+    const y = WEEK.y;
+    switch (dot) {
+      case "done": fillRect(frame, x, y, WEEK.size, WEEK.size, LEVELS.ok); break;
+      case "today": strokeRect(frame, x, y, WEEK.size, WEEK.size, LEVELS.strong); strokeRect(frame, x + 2, y + 2, WEEK.size - 4, WEEK.size - 4, LEVELS.strong); break;
+      case "missed": strokeRect(frame, x, y, WEEK.size, WEEK.size, LEVELS.dim); fillRect(frame, x + 5, y + 5, WEEK.size - 10, WEEK.size - 10, LEVELS.label); break;
+      case "open": strokeRect(frame, x, y, WEEK.size, WEEK.size, LEVELS.faint); break;
+      case "off": fillRect(frame, x + 3, y + Math.floor(WEEK.size / 2) - 1, WEEK.size - 6, 2, LEVELS.grid); break;
+    }
+  });
+}
+
 function drawRing(frame: Frame, graphic: Extract<CockpitModel["graphic"], { kind: "ring" }>, backend: TextBackend): void {
   if (graphic.segments.length === 0) circle(frame, RING.x, RING.y, RING.radius, LEVELS.dim, { dash: 5, gap: 5, thickness: 2 });
   ringSegments(graphic.segments.length).forEach((segment, index) => arc(frame, RING.x, RING.y, RING.radius, segment.from, segment.to, arcStyle(graphic.segments[index] ?? "ok")));
   const font = fitFont(backend, graphic.center, { size: CENTER_SIZES[0], weight: 800 }, CENTER_SIZES, RING.radius * 2 - 40);
   drawText(frame, backend, graphic.center, RING.x, RING.y - Math.round(font.size * 0.62), font, { align: "center", level: LEVELS.text });
   drawText(frame, backend, graphic.sub, RING.x, RING.y + Math.round(font.size * 0.36), { size: 16, weight: 700 }, { align: "center", level: LEVELS.label, maxWidth: RING.radius * 2 - 40 });
+  if (graphic.week) drawWeek(frame, graphic.week);
 }
 
 /** One reading as a bar: label and value above, a track below, filled to the value. */

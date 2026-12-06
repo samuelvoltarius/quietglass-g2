@@ -1,6 +1,6 @@
-/** What the glasses show: the start page (three entries), the run, the cockpit image, the task list. */
-export type Screen = "start" | "run" | "cockpit" | "tasks";
-export const SCREENS: readonly Screen[] = ["start", "run", "cockpit", "tasks"];
+/** What the glasses show: the start page (three entries), the run, today's plan, the cockpit image, the task list. */
+export type Screen = "start" | "run" | "today" | "cockpit" | "tasks";
+export const SCREENS: readonly Screen[] = ["start", "run", "today", "cockpit", "tasks"];
 
 /** Where the user was on the glasses; a restart after a locked phone comes back there. */
 export const UI_KEY = "quietglass.flowlist.ui.v1";

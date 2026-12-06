@@ -110,8 +110,8 @@ describe("phone page for beginners", () => {
 
   it("follows the device language and says what to do first", () => {
     const page = mountIn("de-AT", firstRunData("de"));
-    expect(page.root.innerHTML).toContain("QUIETGLASS / AUFGABEN");
-    expect(page.root.innerHTML).toContain("Jetzt: Fenster zu");
+    expect(page.root.innerHTML).toContain("QUIETGLASS / ROUTINEN");
+    expect(page.root.innerHTML).toContain("Jetzt: Ein Glas Wasser trinken");
     expect(page.root.innerHTML).toContain("Erste Schritte");
     expect(page.root.innerHTML).toContain('<option value="de" selected>');
   });
@@ -121,7 +121,7 @@ describe("phone page for beginners", () => {
     page.root.get("#language").value = "en";
     page.root.get("#language").fire("change");
     expect(page.onLocaleChange).toHaveBeenCalledWith("en");
-    expect(page.root.innerHTML).toContain("QUIETGLASS / TASKS");
+    expect(page.root.innerHTML).toContain("QUIETGLASS / ROUTINES");
     expect(page.root.innerHTML).toContain("Now: ");
   });
 
@@ -142,7 +142,7 @@ describe("phone page for beginners", () => {
     const page = mountIn("de-AT");
     expect(page.root.innerHTML).toContain("Noch keine Checkliste");
     page.root.get("#samples").fire("click");
-    expect(page.data().lists.map((l) => l.title)).toEqual(["Haus verlassen", "Reise packen"]);
+    expect(page.data().lists.map((l) => l.title)).toEqual(["Morgenroutine", "Abendroutine", "Haus verlassen", "Reise packen"]);
     expect(page.root.querySelector("#samples")).toBeNull();
   });
 });

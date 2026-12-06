@@ -17,7 +17,7 @@ import { sampleChecklists } from "../src/checklist/sample";
  */
 
 const NOW = new Date(2026, 9, 17, 14, 5).getTime();
-const list = sampleChecklists("de")[0]!;
+const list = sampleChecklists("de").find((l) => l.id === "sample-home")!;
 
 function ticked(count: number): RunState {
   let state = startRun(list, NOW);
