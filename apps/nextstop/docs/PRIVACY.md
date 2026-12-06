@@ -15,7 +15,10 @@ intervall) und — nur wenn du sie selbst anlegst — deine Favoriten (Name und
 Koordinaten) und das „Ziel jetzt“ für die Routenplanung, alles nur auf dem Handy.
 Beim Suchen eines Orts und beim Planen einer Route gehen der Suchtext bzw. die
 Koordinaten von Start und Ziel an Transitous (oder deinen MOTIS-Server). Kein
-Konto, kein Tracking. Deinstallieren löscht alles.
+Konto, kein Tracking. Für die Dashboard-Karte (ab 1.0.2) geht nur die öffentliche
+ID der zuletzt gezeigten Haltestelle, die Sprache und die Zeitzone an
+`glass.serveone.at` (vom Entwickler betrieben), nie deine Position; dort wird
+nichts protokolliert. Deinstallieren löscht alles.
 
 ## Short version
 
@@ -28,12 +31,11 @@ service you selected. It is never stored.
 |---|---|---|
 | `g2-microphone` | Record the destination you say, only from your tap on "Say a destination" until the next tap (at most 15 s) | Sent to the Whisper server you set up; not stored, not kept in memory after the answer |
 | `location` | Find the stops near you, and the next stop while riding | Not stored, not logged, not sent anywhere else |
-| `network` (`https://api.transitous.org`) | Load stops, departures, connections and place search | Only the service you selected is contacted |
+| `network` (`api.transitous.org`, `valhalla1.openstreetmap.de`, `overpass-api.de`, `overpass.private.coffee`, `glass.serveone.at`, and a server you enter yourself) | Stops, departures, connections and place search; walking directions; street names on the walking map; the dashboard card | Each service gets only what the table below lists |
 
-The public build allows exactly one origin. To point NextStop at your own MOTIS
-server or your own ÖBB add-on on the real glasses, pack it with your own
-`app.private.json` that lists that exact address (wildcards are blocked on the
-glasses); the simulator is more lenient.
+The whitelist names every built-in server exactly. Its `https://*` entry only
+covers an address you type in yourself on the phone page (your own Overpass or
+MOTIS server).
 
 ## Where your data goes
 
@@ -44,6 +46,8 @@ glasses); the simulator is more lenient.
 | **Your own Whisper server** (optional, speech to text; there is no default in the public build) | The recording (WAV, up to 15 s) of what you say, language code | Only after you tap "Say a destination" on the glasses, until the next tap |
 | **Your own MOTIS server** (optional) | The same, instead of Transitous | Only if you enter its address |
 | **ÖBB** (`fahrplan.oebb.at`, optional) via your own proxy (`examples/oebb-cors-proxy.mjs`) | Your coordinates (search ring of 1.5 km), stop and journey ids | Only if you select ÖBB and run the proxy |
+| **Overpass API** (`overpass-api.de`, `overpass.private.coffee`, or your own Overpass server) | A small map area around the walk being guided | Only while a walking step of a guide shows its map |
+| **NextStop card server** (`glass.serveone.at`, run by the developer of NextStop; source: `examples/nextstop-widget.mjs`) | The public stop id of the stop the board showed last, the language (de/en) and the phone's time zone - never a position, favourite or device id. The Even app sends this request, about once a minute, while the NextStop card is on your dashboard | Only with the dashboard card added (Even App 2.5+). The server asks Transitous for that stop's departures, keeps answers 50 s in memory and logs no requests |
 
 Each service's own privacy policy applies to those requests. NextStop adds no
 identifier, account or token of its own.
@@ -65,6 +69,7 @@ identifier, account or token of its own.
 | Your MOTIS and ÖBB proxy addresses | same | No |
 | Refresh interval | same | No |
 | Favourite destinations (name, coordinates) and the destination of "now" — only if you add them | same, mirrored in the WebView localStorage | No (only the coordinates of one destination, when you plan a route to it) |
+| For the dashboard card: the public id of the stop the board showed last, the language and the time zone | Even app per-app storage (`nextstop.widget.stop` / `.lang` / `.tz`) | Yes: to the card server, as the card's request (see above) |
 | The journey running right now: guide (stops, times, destination) or the followed bus, and the picked stop — kept at most 2 hours so a restart of the app (phone locked) carries on; never your position | Even app per-app storage, on the phone | No |
 
 Settings are written through `setLocalStorage()` under `quietglass.nextstop.v1`,
@@ -77,7 +82,7 @@ destinations under `quietglass.nextstop.places.v1`, the running journey under
 - No analytics, telemetry, crash reporting or usage statistics.
 - No account, login or device identifier.
 - No advertising or third-party SDKs.
-- No microphone, no camera.
+- No camera. The microphone only as described above (spoken destination, on your tap).
 
 ## Removing your data
 
