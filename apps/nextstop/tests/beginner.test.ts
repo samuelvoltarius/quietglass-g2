@@ -72,7 +72,7 @@ describe("app.json", () => {
     expect(manifest.permissions.map((permission) => permission.name).sort()).toEqual(["g2-microphone", "location", "network"]);
     // A wildcard origin is blocked on the real glasses, so every built-in server is listed exactly; the wildcard
     // (as in Klipper Glance / Sugar Glass) only covers the own Overpass server entered on the phone page.
-    expect(manifest.permissions.find((permission) => permission.name === "network")?.whitelist).toEqual(["https://api.transitous.org", "https://valhalla1.openstreetmap.de", "https://overpass-api.de", "https://overpass.private.coffee", "https://*"]);
+    expect(manifest.permissions.find((permission) => permission.name === "network")?.whitelist).toEqual(["https://api.transitous.org", "https://valhalla1.openstreetmap.de", "https://overpass-api.de", "https://overpass.private.coffee", "https://glass.serveone.at", "https://*"]);
     expect(manifest.permissions.find((permission) => permission.name === "network")?.whitelist).toContain("https://api.transitous.org");
   });
   it("declares the languages the app actually speaks", () => {

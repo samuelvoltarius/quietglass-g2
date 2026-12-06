@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.0.2] — 2026-12-06
+
+### Neu: Dashboard-Karte (Even-Widget, Even App 2.5.0+)
+
+- **Karte 352×288:** Haltestelle, die nächsten sechs Abfahrten (`14:07 O-Bus 3 Itzling West +2`, `~` = nur Fahrplan, `fällt aus`), darunter `● live`/`Fahrplan · Stand 14:05`. **Groß 576×288:** sieben Abfahrten mit Steig. Nur Text, keine Bilder (nichts, was das Widget ablehnen könnte).
+- **Welche Haltestelle:** die, die die Abfahrtstafel zuletzt gezeigt hat. Die App schreibt nur drei Werte in den SDK-Speicher (`nextstop.widget.stop/lang/tz`): öffentliche Haltestellen-ID, Sprache, Zeitzone des Handys – keine Position, keine Favoriten. Mit ÖBB oder eigenem MOTIS-Server als Quelle sucht die App einmal je Haltestelle die Transitous-Haltestelle an derselben Stelle (der Kartenserver fragt nur Transitous). Nie im Demo-Modus.
+- **Kartenserver:** `examples/nextstop-widget.mjs` (ohne Abhängigkeiten): fragt nur `stoptimes` der einen Haltestelle bei Transitous, Cache 50 s je Haltestelle/Sprache/Zone, höchstens 120 Anfragen/min an Transitous (darüber: letzte Antwort bzw. „Gerade keine Daten“), loggt keine Anfragen. Öffentlich unter `https://glass.serveone.at/nextstop/widget` (ns1, Dienst `nextstop-widget` auf 127.0.0.1:8491, nginx ohne Access-Log, 60 Anfragen/min je IP). Vorlagen: `examples/nextstop-widget.service`, `examples/nextstop-widget.nginx.conf`.
+- **Manifest:** `widget.config.ts` → `dist/widget/{manifest,layout}.json` (Vite-Plugin), GET alle 60 s mit `stop`/`lang`/`tz` als Query aus `source.localStorage`. `app.json`: Origin `https://glass.serveone.at` in der Whitelist, Netzwerk-Text ergänzt.
+- **Tests:** `tests/widget-server.test.ts` (Zeilen, Breiten, Cache, Budget, Ausfall), `tests/widget-app.test.ts` (Layout-Grenzen, Bindungen, 32-Byte-Starttexte, Query, Speicher-Sync).
+
 ## [1.0.0] — 2026-12-06
 
 ### Neu: Pendeln – die nächste Verbindung heim oder zur Arbeit auf der Startseite

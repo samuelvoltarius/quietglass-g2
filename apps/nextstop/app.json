@@ -2,19 +2,20 @@
   "package_id": "glass.quiet.nextstop",
   "edition": "202601",
   "name": "NextStop",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "min_app_version": "2.2.10",
   "min_sdk_version": "0.0.16",
   "entrypoint": "index.html",
   "permissions": [
     {
       "name": "network",
-      "desc": "Departures, connections and place search from Transitous (MOTIS), walking directions from FOSSGIS OpenStreetMap routing, and map streets from the public Overpass API or from your own Overpass server if you enter one in the phone app.",
+      "desc": "Departures, connections and place search from Transitous (MOTIS), walking directions from FOSSGIS OpenStreetMap routing, and map streets from the public Overpass API or from your own Overpass server if you enter one in the phone app. Dashboard card: departures via glass.serveone.at.",
       "whitelist": [
         "https://api.transitous.org",
         "https://valhalla1.openstreetmap.de",
         "https://overpass-api.de",
         "https://overpass.private.coffee",
+        "https://glass.serveone.at",
         "https://*"
       ]
     },

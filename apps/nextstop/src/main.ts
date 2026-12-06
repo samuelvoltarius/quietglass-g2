@@ -36,6 +36,7 @@ import { buildWav } from "./audio/wav";
 import { MAX_VOICE_MS, MIN_TAP_STOP_MS, MIN_VOICE_BYTES, pcmBytes, sttBase, transcribe } from "./voice/stt";
 import { chooseTranscript, liveSttUrl, LIVE_REDRAW_MS, openLiveStt, shouldRedraw, type LiveSession } from "./voice/live-stt";
 import { addFavorite, loadPlaces, savePlaces, targetsOf, type Places, type Target } from "./route/places";
+import { phoneZone, widgetSync } from "./widget";
 import { commuteDue, commutePair, commuteTarget, commuteText, nextJourney, type CommuteCache } from "./route/commute";
 import { estimatedArrival, guideState, buildSteps, stepBy, withFreshTimes, withLeg, type Step, type StepOverride } from "./route/guide";
 import { helpView, placesView, voiceView, type VoiceState } from "./route/view";
@@ -358,6 +359,31 @@ async function boot(): Promise<void> {
   const rideMapper = createRideMapper();
 
   const currentStop = (): Stop | undefined => stops[stopIndex];
+
+  /**
+   * The dashboard card follows the stop the board shows (widget.config.ts). Only Transitous stop ids: the card
+   * server asks Transitous, so an ÖBB id or one of an own MOTIS server would show nothing. Never in the demo.
+   */
+  const writeWidget = widgetSync(bridge);
+  /** ÖBB or own-MOTIS stop → the Transitous stop at the same spot (one lookup per stop, kept). */
+  const widgetIds = new Map<string, string | null>();
+  let widgetLookup = false;
+  const syncWidget = (): void => {
+    const stop = currentStop();
+    if (demo.enabled || !stop) return;
+    const transitous = settings.backend === "motis" && /^https:\/\/api\.transitous\.org\/?$/.test(settings.motisUrl);
+    if (transitous) { void writeWidget({ stop: stop.id, lang: locale, tz: phoneZone() }); return; }
+    const key = `${stop.lat.toFixed(5)},${stop.lon.toFixed(5)}`;
+    const known = widgetIds.get(key);
+    if (known) { void writeWidget({ stop: known, lang: locale, tz: phoneZone() }); return; }
+    if (known === null || widgetLookup) return;
+    widgetLookup = true;
+    void new MotisBackend().nearbyStops(stop.lat, stop.lon, 1)
+      .then((found) => { widgetIds.set(key, found[0]?.id ?? null); })
+      // Not reachable: try that stop again in a minute, not on every 2 s tick.
+      .catch(() => { widgetIds.set(key, null); setTimeout(() => widgetIds.delete(key), 60_000); })
+      .finally(() => { widgetLookup = false; });
+  };
   const targets = (): readonly Target[] => targetsOf(places);
 
   /** Where the commute goes now (home or work, whichever you are not at), or null. */
@@ -1733,7 +1759,7 @@ async function boot(): Promise<void> {
     if (tickTimer !== null) clearInterval(tickTimer);
     if (beatTimer !== null) clearInterval(beatTimer);
     // A second beat so the countdown stays honest between data refreshes.
-    tickTimer = setInterval(() => { watchGps(); maybeDetect(); wakeFollow(); void ensureWalk(); void ensureStreets(); void ensureCommute(); announce(); void draw(); persistSession(); }, 2000);
+    tickTimer = setInterval(() => { watchGps(); maybeDetect(); wakeFollow(); void ensureWalk(); void ensureStreets(); void ensureCommute(); syncWidget(); announce(); void draw(); persistSession(); }, 2000);
     // The half-second beat of the animated guide pages (the bus, the pulse of
     // "get off"): it redraws only while such a page is on screen, so the quiet
     // pages keep their 2 s rhythm and send nothing in between.

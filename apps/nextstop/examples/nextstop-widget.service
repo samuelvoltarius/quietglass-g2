@@ -1,0 +1,24 @@
+[Unit]
+Description=NextStop dashboard card (public, read-only departures from Transitous)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/node /opt/nextstop-widget/nextstop-widget.mjs
+Environment=PORT=8491 HOST=127.0.0.1 CACHE_SECONDS=50 UPSTREAM_PER_MINUTE=120
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+MemoryMax=128M
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

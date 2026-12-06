@@ -131,6 +131,16 @@ row when the app opens, so **one tap** shows the connections and a second tap st
 The row is asked for only while the start page is on screen: at most once a minute, otherwise every
 90 s, after a move of 250 m or once the first connection is gone (Transitous asks clients to be frugal).
 
+### Dashboard card (since 1.0.2)
+
+With Even App 2.5.0 or newer, add NextStop to the glasses dashboard: the card shows the stop the departure
+board showed last and its next six departures (`14:07 O-Bus 3 Itzling West +2`; `~` = timetable only),
+the expanded view seven with the track. The Even App fetches it about once a minute, also while NextStop
+is closed. Only the public stop id, the language and the phone's time zone are sent (no position) to
+`https://glass.serveone.at/nextstop/widget`, a small read-only server that asks Transitous for that one stop
+and keeps nothing (`examples/nextstop-widget.mjs`; systemd and nginx templates beside it). With the ÖBB source the
+app looks up the Transitous stop at the same spot once.
+
 ### Plan a route
 
 ```
