@@ -41,7 +41,11 @@ const BUILD_ROUTER: string | undefined = (import.meta as { env?: Record<string, 
 export const PUBLIC_ROUTER = "https://valhalla1.openstreetmap.de";
 export const ROUTER_URL = (BUILD_ROUTER && BUILD_ROUTER !== "" ? BUILD_ROUTER : PUBLIC_ROUTER).replace(/\/+$/, "");
 
-/** Valhalla's polyline, precision 6 (precision 5 would misplace everything tenfold, silently). */
+/**
+ * An encoded polyline; Valhalla's is precision 6 (precision 5 would misplace everything tenfold, silently).
+ * Counted in plain numbers, not 32-bit shifts: Transitous sends precision 7, where a longitude beyond 107
+ * degrees no longer fits 32 bits.
+ */
 export function decodePolyline(encoded: string, precision = 6): LatLon[] {
   const factor = 10 ** precision;
   const points: LatLon[] = [];
@@ -50,14 +54,14 @@ export function decodePolyline(encoded: string, precision = 6): LatLon[] {
   let lon = 0;
   const next = (): number => {
     let result = 0;
-    let shift = 0;
+    let scale = 1;
     let byte: number;
     do {
       byte = encoded.charCodeAt(index++) - 63;
-      result |= (byte & 0x1f) << shift;
-      shift += 5;
+      result += (byte & 0x1f) * scale;
+      scale *= 32;
     } while (byte >= 0x20 && index < encoded.length);
-    return result & 1 ? ~(result >> 1) : result >> 1;
+    return result % 2 === 1 ? -(result + 1) / 2 : result / 2;
   };
   while (index < encoded.length) {
     lat += next();

@@ -7,8 +7,15 @@ import type { Departure, Ride, Stop, TransitBackend } from "./transit/types";
 import { delayMinutes, metresBetween, minutesUntil } from "./transit/types";
 import type { Position } from "./ride/tracker";
 import { boardingIndex, followRide } from "./ride/follow";
+import { createGpsWatch } from "./ride/gps-watch";
 import { gestureFromEvent, menuItemIdFromEvent } from "./input/gestures";
-import { bySoonest, messageScene } from "./glasses/board";
+import { bySoonest, glanceHeadsign, messageScene } from "./glasses/board";
+import { rideStopName } from "./glasses/view";
+import { departureOf } from "./route/journey";
+import { detectJourney, vehicleKey, type TrackFix } from "./route/detect";
+import { WakeCalls, movePick, suggestExit } from "./ride/exit";
+import { exitIsNext } from "./cockpit/ride";
+import { footer } from "./footer";
 import { followLoadingScene, followScene } from "./cockpit/follow";
 import { boardScene } from "./cockpit/scene";
 import { liveWord, startRows, startView } from "./start";
@@ -29,6 +36,7 @@ import { buildWav } from "./audio/wav";
 import { MAX_VOICE_MS, MIN_TAP_STOP_MS, MIN_VOICE_BYTES, pcmBytes, sttBase, transcribe } from "./voice/stt";
 import { chooseTranscript, liveSttUrl, LIVE_REDRAW_MS, openLiveStt, shouldRedraw, type LiveSession } from "./voice/live-stt";
 import { addFavorite, loadPlaces, savePlaces, targetsOf, type Places, type Target } from "./route/places";
+import { commuteDue, commutePair, commuteTarget, commuteText, nextJourney, type CommuteCache } from "./route/commute";
 import { estimatedArrival, guideState, buildSteps, stepBy, withFreshTimes, withLeg, type Step, type StepOverride } from "./route/guide";
 import { helpView, placesView, voiceView, type VoiceState } from "./route/view";
 import { armedFooter, ft } from "./footer";
@@ -44,11 +52,12 @@ import { MENU, menuFor, type Screen } from "./route/menu";
  */
 const SIDE_MENU = false;
 import type { Planner } from "./route/planner";
-import { DEMO_PLACES, DEMO_POSITION, demoBackend, demoFromUrl, demoPlanner, demoPosition, demoWalkRoute } from "./demo/demo";
+import { DEMO_POSITION, demoPlaces, demoBackend, demoFromUrl, demoPlanner, demoPosition, demoWalkRoute } from "./demo/demo";
 import { OFF_ROUTE_METRES, fetchWalkRoute, project, walkNav, type WalkNav, type WalkRoute } from "./route/walk";
 import { cameraFor, settleView, type Settled } from "./map/camera";
 import { classesFor, containsBox, createStreetSource, legBox, overpassUrlsFor, type BBox, type Street } from "./map/streets";
 import type { WalkMapInput } from "./map/draw";
+import { createRideMapper } from "./map/ride";
 
 /**
  * NextStop.
@@ -88,6 +97,8 @@ export function positionFromUrl(search: string): Position | null {
 const FIRST_FIX_MS = 10000;
 /** A request that has not been answered by then is reported as a failure the passenger can tap away. */
 const RIDE_TIMEOUT_MS = 15000;
+/** A fix older than this no longer says where a moving bus is: the ride map goes by the timetable. */
+const FIX_FRESH_MS = 90000;
 /** The glasses' microphone answers within this, or the voice page says it is not available. */
 const MIC_TIMEOUT_MS = 5000;
 
@@ -122,6 +133,11 @@ async function boot(): Promise<void> {
   let journeyId = 0;
   const seeded = positionFromUrl(search) ?? (demo.enabled ? { ...DEMO_POSITION } : null);
   let position: Position | null = seeded;
+  /** When the last real fix was taken; 0 = none yet (a position from the URL or the demo is not a fix). */
+  let positionAt = 0;
+  const gpsWatch = createGpsWatch(Date.now());
+  /** The position, when it is a measurement recent enough to place the bus by. */
+  const freshFix = (): Position | null => (!demo.enabled && positionAt > 0 && Date.now() - positionAt <= FIX_FRESH_MS ? position : null);
 
   let stops: readonly Stop[] = [];
   let stopIndex = 0;
@@ -132,10 +148,17 @@ async function boot(): Promise<void> {
   setLocale(locale);
 
   /** Destinations: favourites and the "go now" target. Demo mode never writes. */
-  let places: Places = demo.enabled ? DEMO_PLACES : await loadPlaces(bridge);
+  let places: Places = demo.enabled ? demoPlaces(locale) : await loadPlaces(bridge);
   let placeIndex = 0;
   /** Which entry of the start page is marked. */
   let startCursor = 0;
+  /** Until the first swipe on the start page, the mark sits on the commute row when there is one. */
+  let startTouched = false;
+  /** The connections of the commute (start page), asked for in the background. */
+  let commute: CommuteCache | null = null;
+  let commuteSeq = 0;
+  /** Where 2× on the connections goes: the goal list, or the start page when they were opened from the commute row. */
+  let plansBack: "places" | "start" = "places";
 
   /**
    * What the glasses say is kept as a function of the language rather than as
@@ -156,8 +179,26 @@ async function boot(): Promise<void> {
     /** Index of the passenger's stop in `ride.stops`, -1 when it is not found. */
     readonly boarding: number;
     readonly error?: Say;
+    /** Where the passenger gets off, as an index into `ride.stops` (picked by swiping, or suggested). */
+    readonly exit?: number;
+    /** The saved destination the exit was suggested for (until the passenger picks one). */
+    readonly suggested?: string;
+    /** The passenger picked the exit: no more suggestions. */
+    readonly exitPicked?: boolean;
   }
   let following: FollowState | null = null;
+  /** The stop the swipe has marked as exit while following; a tap takes it, 6 s without input drop it. */
+  let pick: { readonly index: number; readonly until: number } | null = null;
+  let pickTimer: ReturnType<typeof setTimeout> | null = null;
+  const PICK_MS = 6000;
+  const wakeCalls = new WakeCalls();
+  /** The route lines of guided vehicles, by trip (from the minute refresh of their times). */
+  const guideShapes = new Map<string, readonly (readonly [number, number])[]>();
+  /** The phone's recent fixes, for telling which connection the passenger got on. */
+  const track: TrackFix[] = [];
+  /** A connection taken over from the movement: shown for a while, a tap in that time says it was wrong. */
+  let detected: { readonly key: string; readonly until: number; readonly text: string } | null = null;
+  const rejected = new Set<string>();
   let error: Say | null = null;
   let busy: Say = (lang) => ({ error: glassesText(lang).searching, hint: "" });
 
@@ -314,8 +355,103 @@ async function boot(): Promise<void> {
     };
   };
 
+  const rideMapper = createRideMapper();
+
   const currentStop = (): Stop | undefined => stops[stopIndex];
   const targets = (): readonly Target[] => targetsOf(places);
+
+  /** Where the commute goes now (home or work, whichever you are not at), or null. */
+  const commuteGoal = () => commuteTarget(commutePair(places), position, clock());
+
+  /** The start-page row of the commute, or null when there is no home/work favourite. */
+  const commuteRow = (): string | null => {
+    const goal = commuteGoal();
+    if (!goal) return null;
+    const cached = commute && commute.targetId === goal.place.id ? commute : null;
+    return commuteText(goal.place, cached?.status ?? "loading", cached?.journeys ?? [], clock(), locale);
+  };
+
+  const startRowList = () => startRows(commuteRow() !== null);
+
+  /** The marked start-page row: the commute until the first swipe, then wherever the swipes put it. */
+  const startMark = (): number => {
+    const rows = startRowList();
+    if (!startTouched) {
+      const at = rows.indexOf("commute");
+      if (at >= 0) return at;
+    }
+    return Math.min(startCursor, rows.length - 1);
+  };
+
+  /** Asks for the commute's connections while the start page shows them; frugal (see commuteDue). */
+  const ensureCommute = async (): Promise<void> => {
+    if (closed || backgrounded || screen !== "start" || !position) return;
+    const goal = commuteGoal();
+    if (!goal) return;
+    const nowMs = Date.now();
+    if (!commuteDue(commute, goal.place.id, position, nowMs, clock())) return;
+    const seq = ++commuteSeq;
+    const from = { lat: position.lat, lon: position.lon };
+    const keep = commute && commute.targetId === goal.place.id && commute.status === "ready" ? commute.journeys : [];
+    commute = { targetId: goal.place.id, status: keep.length > 0 ? "ready" : "loading", journeys: keep, askedAt: nowMs, from };
+    try {
+      const journeys = await planner().plan(from, { name: goal.place.name, lat: goal.place.lat, lon: goal.place.lon }, locale, 4);
+      if (seq !== commuteSeq) return;
+      commute = { targetId: goal.place.id, status: "ready", journeys, askedAt: Date.now(), from };
+    } catch (thrown) {
+      if (seq !== commuteSeq) return;
+      console.warn("[nextstop] commute failed:", thrown instanceof Error ? thrown.message : String(thrown));
+      commute = { targetId: goal.place.id, status: keep.length > 0 ? "ready" : "error", journeys: keep, askedAt: Date.now(), from };
+    }
+    void draw();
+  };
+
+  /** A tap on the commute row: its connections, from the cache when it is fresh, else searched anew. */
+  const openCommute = (): void => {
+    const goal = commuteGoal();
+    if (!goal) return;
+    const target = { name: goal.place.name, lat: goal.place.lat, lon: goal.place.lon };
+    const cached = commute;
+    const fresh = cached && cached.targetId === goal.place.id && cached.status === "ready"
+      && Date.now() - cached.askedAt < 120_000 && nextJourney(cached.journeys, clock()) !== null;
+    if (!fresh) { void startPlan(target, "start"); return; }
+    const now = clock().getTime() - 30_000;
+    const journeys = cached.journeys.filter((journey) => journey.start.getTime() >= now);
+    planSeq++;
+    disarm();
+    stopGuideTimer();
+    guide = null;
+    screen = "plans";
+    plan = { target, status: "ready", journeys, selected: 0 };
+    plansBack = "start";
+    void draw();
+  };
+
+  /** A followed ride up to the chosen exit (the whole trip when none is chosen). */
+  const rideToExit = (current: FollowState): Ride => current.ride && current.exit !== undefined && current.exit > current.boarding
+    ? { ...current.ride, stops: current.ride.stops.slice(0, current.exit + 1) }
+    : current.ride!;
+
+  /** With no exit picked: the first stop ahead near a saved destination becomes the suggested exit. */
+  const withSuggestion = (state: FollowState): FollowState => {
+    if (state.status !== "ready" || !state.ride || state.exitPicked || state.exit !== undefined) return state;
+    const found = suggestExit(state.ride.stops, state.boarding + 1, targets());
+    return found ? { ...state, exit: found.index, suggested: found.place.name } : state;
+  };
+
+  /** One stop before a known exit: "next stop, get off", said once (only with spoken guidance on). */
+  const wakeFollow = (): void => {
+    const current = following;
+    if (closed || backgrounded || !current?.ride || current.exit === undefined || current.status !== "ready") return;
+    const state = followRide(rideToExit(current), current.boarding, current.departure.expected, clock(), position);
+    if (state?.phase !== "riding") return;
+    const next = exitIsNext(state.stops, state.progress.nextIndex);
+    if (!wakeCalls.due(`${current.departure.tripId}:${current.exit}`, next)) return;
+    const stop = current.ride.stops[current.exit];
+    if (stop && settings.announce && !demo.enabled) {
+      tts.speak(t(locale, "g.wake", { stop: rideStopName(stop.stop.name) }), { lang: locale, priority: 3, key: "wake", maxAgeMs: 20_000 });
+    }
+  };
 
   /** Everything the board screen shows: the board, a followed bus, waiting and failures - one page shape. */
   const boardPage = (): Scene => {
@@ -324,8 +460,20 @@ async function boot(): Promise<void> {
       const current = following;
       if (current.status === "loading") return followLoadingScene(current.departure, now, locale, current.stop.name);
       if (current.status === "ready" && current.ride) {
-        const state = followRide(current.ride, current.boarding, current.departure.expected, now, position);
-        if (state) return followScene(current.departure, state, now, locale, isArmed("follow"));
+        const state = followRide(rideToExit(current), current.boarding, current.departure.expected, now, position);
+        if (state) {
+          const map = state.phase === "riding"
+            ? rideMapper({
+              key: `${current.departure.tripId}:${current.boarding}`, stops: state.stops, shape: current.ride.shape,
+              nextIndex: state.progress.nextIndex, now, fix: freshFix(), nowMs: Date.now(),
+            })
+            : null;
+          const marked = pick && pick.until > Date.now() ? current.ride.stops[pick.index] ?? null : null;
+          return followScene(current.departure, state, now, locale, isArmed("follow"), map, {
+            picking: marked, exitKnown: current.exit !== undefined,
+            lead: current.suggested ? t(locale, "g.suggested", { name: current.suggested }) : "",
+          });
+        }
       }
       const said = current.error?.(locale) ?? { error: glassesText(locale).noRide, hint: glassesText(locale).noRideHint };
       return messageScene(said.error, said.hint, ft(locale, "exit", { tap: "back" }), "!");
@@ -366,8 +514,8 @@ async function boot(): Promise<void> {
 
   const currentScene = (): Scene => {
     if (screen === "start") {
-      return plainScene(startView(startCursor, {
-        locale, stopName: currentStop()?.name ?? null,
+      return plainScene(startView(startMark(), {
+        locale, stopName: currentStop()?.name ?? null, commute: commuteRow(),
         word: liveWord({ demo: demo.enabled, hasPosition: position !== null, failed: error !== null && departures.length === 0 }),
       }));
     }
@@ -385,7 +533,18 @@ async function boot(): Promise<void> {
       const now = clock();
       const at = guidePosition();
       const state = guideState(guide.steps, now, at, guide.override);
-      return guideScene(state, now, at, locale, {
+      const leg = state.step.kind === "transit" ? state.step.leg : null;
+      const rideMap = leg && state.phase === "ride"
+        ? rideMapper({
+          key: `g:${leg.tripId}:${departureOf(leg).getTime()}`, stops: leg.stops, shape: guideShapes.get(leg.tripId),
+          nextIndex: state.progress?.nextIndex ?? 0, now, fix: freshFix(), nowMs: Date.now(),
+        })
+        : null;
+      if (detected && detected.until <= Date.now()) detected = null;
+      const notice = detected ? footer(locale, { tap: t(locale, "q.wrong") }, "exit", detected.text, 70) : undefined;
+      const scene = guideScene(state, now, at, locale, {
+        rideMap,
+        ...(notice ? { notice } : {}),
         armed: isArmed("stopGuide") ? "stop" : isArmed("search") ? "search" : undefined,
         walk: walkDisplay(state, at),
         map: walkMap(state, at),
@@ -393,6 +552,7 @@ async function boot(): Promise<void> {
         rerouted: reroutedUntil > Date.now(),
         beat: beatOf(Date.now()),
       });
+      return notice && scene.kind !== "cockpit" ? withFooter(scene, notice) : scene;
     }
     return boardPage();
   };
@@ -441,6 +601,8 @@ async function boot(): Promise<void> {
   let redrawQueued = false;
   const draw = (): Promise<void> => {
     if (exitAsked()) return Promise.resolve();
+    // The start page asks for its commute row itself (rate-limited in commuteDue), not only on the 2 s tick.
+    if (screen === "start") void ensureCommute();
     if (drawing) { redrawQueued = true; return drawing; }
     drawing = (async () => {
       do {
@@ -538,8 +700,10 @@ async function boot(): Promise<void> {
     } catch (thrown) {
       next = { departure, stop, status: "error", ride: null, boarding: -1, error: sayFailure(thrown) };
     }
-    if (seq !== requestSeq || following?.departure !== departure) return;
-    following = next;
+    // Only another followed bus (or none) makes this answer stale: the board search that a restart starts
+    // right after a restored ride takes a newer number too, and must not leave the ride loading for good.
+    if (following?.departure !== departure) return;
+    following = withSuggestion(next);
     settle(seq);
     await draw();
   };
@@ -551,7 +715,7 @@ async function boot(): Promise<void> {
     try {
       const loaded = await withTimeout(backend().ride(current.departure.tripId), RIDE_TIMEOUT_MS);
       if (following !== current || !loaded) return;
-      following = { ...current, ride: loaded, boarding: boardingIndex(loaded, current.stop, current.departure.expected) };
+      following = withSuggestion({ ...current, ride: loaded, boarding: boardingIndex(loaded, current.stop, current.departure.expected) });
       void draw();
     } catch {
       // The times already shown stay; the next refresh tries again.
@@ -561,6 +725,7 @@ async function boot(): Promise<void> {
   /** Back to the board: the departures already held show at once, fresh ones follow. */
   const stopFollow = async (): Promise<void> => {
     following = null;
+    dropPick();
     error = null;
     void draw();
     await loadDepartures();
@@ -678,8 +843,9 @@ async function boot(): Promise<void> {
   };
 
   /** Looks up connections from here to the target. A newer search drops an older answer. */
-  const startPlan = async (target: Destination): Promise<void> => {
+  const startPlan = async (target: Destination, back: "places" | "start" = "places"): Promise<void> => {
     const seq = ++planSeq;
+    plansBack = back;
     disarm();
     stopGuideTimer();
     guide = null;
@@ -853,6 +1019,7 @@ async function boot(): Promise<void> {
       try {
         const fresh = await planner().ride(leg.tripId);
         if (fresh) journey = withLeg(journey, leg.tripId, withFreshTimes(leg, fresh.stops));
+        if (fresh?.shape) guideShapes.set(leg.tripId, fresh.shape);
       } catch {
         // Keep the planned times; the guide must not go quiet over a failed refresh.
       }
@@ -944,6 +1111,8 @@ async function boot(): Promise<void> {
     disarm();
     screen = "guide";
     guideTimer = setInterval(() => { void refreshGuide(); }, 60000);
+    // Fresh times and the route lines of the vehicles at once: the ride map draws along them.
+    void refreshGuide();
     void ensureWalk();
     void draw();
   };
@@ -1018,22 +1187,39 @@ async function boot(): Promise<void> {
   void findStops();
   scheduleRefresh();
 
-  const stopListening = bridge.onAppLocationChanged((location: AppLocation) => {
-    if (closed) return;
-    if (typeof location?.latitude !== "number" || typeof location?.longitude !== "number") return;
-    const previous = position;
+  /** Takes a fix over; false when it holds no position. A time from the host counts over the moment it arrived. */
+  const takeFix = (location: AppLocation | null): boolean => {
+    if (typeof location?.latitude !== "number" || typeof location?.longitude !== "number") return false;
     position = {
       lat: location.latitude,
       lon: location.longitude,
       ...(typeof location.accuracy === "number" ? { accuracy: location.accuracy } : {}),
     };
+    const nowMs = Date.now();
+    const taken = typeof location.timestamp === "number" && location.timestamp > 1e12 ? Math.min(location.timestamp, nowMs) : nowMs;
+    positionAt = taken;
+    gpsWatch.fix(taken);
+    if (location.accuracy === undefined || location.accuracy <= 50) {
+      track.push({ t: taken, lat: location.latitude, lon: location.longitude });
+      while (track.length > 0 && track[0]!.t < taken - 120_000) track.shift();
+    }
+    return true;
+  };
+
+  const onFix = (location: AppLocation | null): void => {
+    if (closed) return;
+    const previous = position;
+    if (!takeFix(location)) return;
 
     // The first fix after starting cold is what finally makes a stop findable.
     if (!previous && !following) { void findStops(); return; }
+    maybeDetect();
+    wakeFollow();
     void ensureWalk();
     announce();
     void draw();
-  });
+  };
+  const stopListening = bridge.onAppLocationChanged(onFix);
 
   /** Arms an action: the next single tap within ARM_MS carries it out (QIS v1). */
   const arm = (kind: ArmKind): void => {
@@ -1071,10 +1257,46 @@ async function boot(): Promise<void> {
     }
   };
 
+  const dropPick = (): void => {
+    pick = null;
+    if (pickTimer !== null) clearTimeout(pickTimer);
+    pickTimer = null;
+  };
+
+  /** Swiping while following: mark a stop ahead as where to get off (the first swipe marks the current exit). */
+  const movePickBy = (direction: -1 | 1): void => {
+    const current = following;
+    if (!current || current.status !== "ready" || !current.ride) return;
+    const state = followRide(current.ride, current.boarding, current.departure.expected, clock(), position);
+    if (!state || state.phase === "finished") return;
+    const base = Math.max(0, current.boarding);
+    const nextAbs = state.phase === "riding" ? base + state.progress.nextIndex : base + 1;
+    const last = current.ride.stops.length - 1;
+    if (nextAbs > last) return;
+    const from = pick && pick.until > Date.now() ? movePick(pick.index, direction, nextAbs, last) : Math.max(nextAbs, Math.min(last, current.exit ?? nextAbs));
+    dropPick();
+    pick = { index: from, until: Date.now() + PICK_MS };
+    pickTimer = setTimeout(() => { pickTimer = null; pick = null; void draw(); }, PICK_MS + 50);
+    void draw();
+  };
+
+  /** The tap on a marked stop: get off there. */
+  const takePick = (): void => {
+    const current = following;
+    const index = pick?.index;
+    dropPick();
+    if (current && index !== undefined && index > current.boarding) {
+      const { suggested: _dropped, ...rest } = current;
+      following = { ...rest, exit: index, exitPicked: true };
+    }
+    void draw();
+  };
+
   /** A gesture on the departures page. */
   const onBoardGesture = (gesture: string): void => {
     switch (gesture) {
       case "click":
+        if (following && pick && pick.until > Date.now()) { takePick(); return; }
         if (following) {
           // A running ride is ended by arming, then a second tap. Loading, failed or finished: back at once.
           if (rideRunning()) { arm("follow"); return; }
@@ -1091,12 +1313,14 @@ async function boot(): Promise<void> {
         void startVoice();
         return;
       case "scrollUp":
-        if (following || departures.length === 0) return;
+        if (following) { movePickBy(-1); return; }
+        if (departures.length === 0) return;
         selected = Math.max(0, selected - 1);
         void draw();
         return;
       case "scrollDown":
-        if (following || departures.length === 0) return;
+        if (following) { movePickBy(1); return; }
+        if (departures.length === 0) return;
         selected = Math.min(departures.length - 1, selected + 1);
         void draw();
         return;
@@ -1113,17 +1337,20 @@ async function boot(): Promise<void> {
 
   /** The start page: at most three entries; a tap opens the one marked. */
   const onStartGesture = (gesture: string): void => {
-    const rows = startRows();
+    const rows = startRowList();
+    const mark = startMark();
     switch (gesture) {
       case "click": {
-        const row = rows[startCursor];
-        if (row === "goals") openPlaces();
+        const row = rows[mark];
+        if (row === "commute") openCommute();
+        else if (row === "goals") openPlaces();
         else if (row === "voice") void startVoice();
         else openBoard();
         return;
       }
-      case "scrollUp": startCursor = Math.max(0, startCursor - 1); void draw(); return;
-      case "scrollDown": startCursor = Math.min(rows.length - 1, startCursor + 1); void draw(); return;
+      // The first swipe counts from the top, as it did before the commute row existed (swipe down once = voice).
+      case "scrollUp": startCursor = startTouched ? Math.max(0, mark - 1) : 0; startTouched = true; void draw(); return;
+      case "scrollDown": startCursor = Math.min(rows.length - 1, (startTouched ? mark : 0) + 1); startTouched = true; void draw(); return;
       // Ring only (the temple never delivers a hold): a shortcut to the spoken destination, never the only way.
       case "longPress": void startVoice(); return;
       case "doubleClick": void requestExit(); return;
@@ -1193,16 +1420,23 @@ async function boot(): Promise<void> {
         if (plan.status === "loading") return;
         const journey = plan.journeys[plan.selected];
         if (plan.status === "ready" && journey) { startGuide(journey, plan.target); return; }
-        void startPlan(plan.target);
+        void startPlan(plan.target, plansBack);
         return;
       }
-      case "doubleClick": openPlaces(); return;
+      case "doubleClick": if (plansBack === "start") openStart(); else openPlaces(); return;
       default: return;
     }
   };
 
   const onGuideGesture = (gesture: string): void => {
     if (!guide) { openPlaces(); return; }
+    if (gesture === "click" && detected && detected.until > Date.now()) {
+      // "That was not my bus": back to the connections, and this vehicle is not taken again.
+      rejected.add(detected.key);
+      detected = null;
+      leaveGuide();
+      return;
+    }
     const state = guideState(guide.steps, clock(), guidePosition(), guide.override);
     switch (gesture) {
       case "scrollUp":
@@ -1444,27 +1678,62 @@ async function boot(): Promise<void> {
   // for the voice goal, not even the double tap that leaves.
   function startLocation(initial: boolean): void {
     void (async () => {
-      await withTimeout(bridge.startAppLocationUpdates({
+      const started = await withTimeout(bridge.startAppLocationUpdates({
         accuracy: AppLocationAccuracy.High,
         distanceFilter: 10,
       }), FIRST_FIX_MS).catch(() => false);
+      gpsWatch.started(Date.now(), started !== false);
       const firstFix = await withTimeout(
         bridge.getAppLocation({ accuracy: AppLocationAccuracy.High }), FIRST_FIX_MS,
       ).catch(() => null);
-      if (closed || backgrounded || !firstFix || typeof firstFix.latitude !== "number") return;
+      if (closed || backgrounded) return;
       // A real fix always wins over the URL parameter.
-      position = { lat: firstFix.latitude, lon: firstFix.longitude };
+      if (!takeFix(firstFix)) return;
       // On return from the background the board is only refreshed (comeBack), not searched anew.
       if (initial && !following) void findStops();
     })();
   }
   startLocation(true);
 
+  /**
+   * A trip must not run on a position that quietly stopped. While one is under way (or nothing has been
+   * measured yet) a silent GPS is asked again and, after a long silence, started again. Never blocks.
+   */
+  let polling = false;
+  function watchGps(): void {
+    if (closed || backgrounded || demo.enabled || exitAsked()) return;
+    const action = gpsWatch.due(Date.now(), guide !== null || following !== null || positionAt === 0);
+    if (action === "restart") {
+      void withTimeout(bridge.stopAppLocationUpdates(), FIRST_FIX_MS).catch(() => false).then(() => { if (!closed && !backgrounded) startLocation(false); });
+    } else if (action === "poll" && !polling) {
+      polling = true;
+      void withTimeout(bridge.getAppLocation({ accuracy: AppLocationAccuracy.High }), FIRST_FIX_MS)
+        .catch(() => null)
+        .then((fix) => { polling = false; if (fix && !backgrounded) onFix(fix); });
+    }
+  }
+
+  /** On the connections page: the one connection the passenger is riding, told from the movement, is taken over. */
+  function maybeDetect(): void {
+    if (closed || backgrounded || demo.enabled || screen !== "plans" || plan?.status !== "ready" || plan.journeys.length === 0) return;
+    const found = detectJourney(plan.journeys.slice(0, 4), track, Date.now(), rejected);
+    if (found.kind !== "found") return;
+    const journey = plan.journeys[found.index];
+    if (!journey) return;
+    plan = { ...plan, selected: found.index };
+    startGuide(journey, plan.target);
+    detected = {
+      key: vehicleKey(found.leg), until: Date.now() + 15_000,
+      text: t(locale, "g.detected", { line: found.leg.line, to: glanceHeadsign(found.leg.headsign) }),
+    };
+    void draw();
+  }
+
   function startTimers(): void {
     if (tickTimer !== null) clearInterval(tickTimer);
     if (beatTimer !== null) clearInterval(beatTimer);
     // A second beat so the countdown stays honest between data refreshes.
-    tickTimer = setInterval(() => { void ensureWalk(); void ensureStreets(); announce(); void draw(); persistSession(); }, 2000);
+    tickTimer = setInterval(() => { watchGps(); maybeDetect(); wakeFollow(); void ensureWalk(); void ensureStreets(); void ensureCommute(); announce(); void draw(); persistSession(); }, 2000);
     // The half-second beat of the animated guide pages (the bus, the pulse of
     // "get off"): it redraws only while such a page is on screen, so the quiet
     // pages keep their 2 s rhythm and send nothing in between.

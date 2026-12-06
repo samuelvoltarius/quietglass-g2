@@ -1,6 +1,7 @@
 import type { Locale } from "../i18n";
 import { t } from "../messages";
 import type { GeoResult } from "../route/geocode";
+import { roleOf, type CommuteRole } from "../route/commute";
 import { MAX_FAVORITES, MAX_NAME, type Places } from "../route/places";
 
 /**
@@ -29,6 +30,13 @@ export function resultsHtml(results: readonly GeoResult[], locale: Locale): stri
     </li>`).join("");
 }
 
+/** "Home"/"Work" on a favourite: pressed when it plays that role in the commute (marked or by its name). */
+function roleButton(places: Places, id: string, role: CommuteRole, locale: Locale): string {
+  const on = roleOf(places, id) === role;
+  return `<button type="button" class="small ${on ? "" : "ghost"}" data-act="${role}" data-id="${escapeHtml(id)}"
+                aria-pressed="${on}">${t(locale, role === "home" ? "p.roleHome" : "p.roleWork")}</button>`;
+}
+
 export function favoritesHtml(places: Places, locale: Locale): string {
   if (places.favorites.length === 0) return `<li class="hint">${t(locale, "p.noFavorites")}</li>`;
   return places.favorites.map((place, index) => `
@@ -36,6 +44,7 @@ export function favoritesHtml(places: Places, locale: Locale): string {
       <input type="text" class="fav-name" data-id="${escapeHtml(place.id)}" maxlength="${MAX_NAME}"
              value="${escapeHtml(place.name)}" aria-label="${t(locale, "p.rename")}" />
       <div class="place-actions">
+        ${roleButton(places, place.id, "home", locale)}${roleButton(places, place.id, "work", locale)}
         <button type="button" class="small ghost" data-act="up" data-id="${escapeHtml(place.id)}"
                 aria-label="${t(locale, "p.up")}"${index === 0 ? " disabled" : ""}>↑</button>
         <button type="button" class="small ghost" data-act="down" data-id="${escapeHtml(place.id)}"

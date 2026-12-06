@@ -18,6 +18,9 @@ export interface Places {
   readonly favorites: readonly Place[];
   /** "Ziel jetzt": the target of right now, until replaced or cleared. */
   readonly now: Destination | null;
+  /** The favourite marked as home / as work for the commute (src/route/commute.ts); unset = guessed from the names. */
+  readonly home?: string;
+  readonly work?: string;
 }
 
 export const EMPTY_PLACES: Places = { favorites: [], now: null };
@@ -26,6 +29,9 @@ export const EMPTY_PLACES: Places = { favorites: [], now: null };
 export const MAX_FAVORITES = 8;
 /** What a name may be, so it also fits on a glasses row next to the clock. */
 export const MAX_NAME = 24;
+
+/** A role set to "none" on purpose: stops the guess from the names. */
+export const NO_PLACE = "-";
 
 export const PLACES_KEY = "quietglass.nextstop.places.v1";
 
@@ -70,14 +76,28 @@ export function parsePlaces(raw: string | null | undefined): Places {
       favorites.push({ id, ...destination });
       if (favorites.length >= MAX_FAVORITES) break;
     }
-    return { favorites, now: readDestination(value["now"]) };
+    const role = (key: "home" | "work"): string | undefined => {
+      const id = value[key];
+      return typeof id === "string" && (seen.has(id) || id === NO_PLACE) ? id : undefined;
+    };
+    const home = role("home");
+    const work = role("work");
+    return {
+      favorites, now: readDestination(value["now"]),
+      ...(home ? { home } : {}),
+      ...(work && (work !== home || work === NO_PLACE) ? { work } : {}),
+    };
   } catch {
     return EMPTY_PLACES;
   }
 }
 
 export function serializePlaces(places: Places): string {
-  return JSON.stringify({ v: 1, favorites: places.favorites, now: places.now });
+  return JSON.stringify({
+    v: 1, favorites: places.favorites, now: places.now,
+    ...(places.home ? { home: places.home } : {}),
+    ...(places.work ? { work: places.work } : {}),
+  });
 }
 
 /**
@@ -142,8 +162,16 @@ export function renameFavorite(places: Places, id: string, name: string): Places
 }
 
 export function removeFavorite(places: Places, id: string): Places {
-  return { ...places, favorites: places.favorites.filter((place) => place.id !== id) };
+  const { home, work, ...rest } = places;
+  return {
+    ...rest,
+    favorites: places.favorites.filter((place) => place.id !== id),
+    // A removed home/work falls back to the guess from the names, like a fresh list.
+    ...(home && home !== id ? { home } : {}),
+    ...(work && work !== id ? { work } : {}),
+  };
 }
+
 
 /** Moves a favourite one place up (-1) or down (+1). */
 export function moveFavorite(places: Places, id: string, direction: -1 | 1): Places {

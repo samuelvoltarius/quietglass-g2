@@ -35,6 +35,15 @@ export const TURN_DEG = 10;
 /** And never more often than this. */
 export const MIN_REDRAW_MS = 4_000;
 
+/** When a picture is worth sending again. A walk and a bus differ: the bus covers 8 m in a second. */
+export interface RedrawRules {
+  /** Metres of movement that count, at a given width of the picture. */
+  readonly moveM: (spanM: number) => number;
+  readonly turnDeg: number;
+  readonly minMs: number;
+}
+export const WALK_RULES: RedrawRules = { moveM: () => MOVE_M, turnDeg: TURN_DEG, minMs: MIN_REDRAW_MS };
+
 export interface MapView {
   /** Where the walker is. */
   readonly user: LatLon;
@@ -79,20 +88,25 @@ export interface Located {
   readonly off: number;
 }
 
+/** The nearest point of one segment to `at`, and how far away it is. */
+export function nearestOnSegment(from: LatLon, to: LatLon, at: LatLon): { readonly point: LatLon; readonly off: number } {
+  const a = localMetres(at, from); const b = localMetres(at, to);
+  const dx = b.x - a.x; const dy = b.y - a.y;
+  const len2 = dx * dx + dy * dy;
+  const u = len2 === 0 ? 0 : Math.max(0, Math.min(1, -(a.x * dx + a.y * dy) / len2));
+  return {
+    off: Math.hypot(a.x + u * dx, a.y + u * dy),
+    point: { lat: from.lat + (to.lat - from.lat) * u, lon: from.lon + (to.lon - from.lon) * u },
+  };
+}
+
 /** The nearest point of a route to `at`. Null for a route with no segment. */
 export function locate(shape: readonly LatLon[], at: LatLon): Located | null {
   if (shape.length < 2) return null;
   let best: Located | null = null;
   for (let i = 1; i < shape.length; i += 1) {
-    const a = localMetres(at, shape[i - 1]!); const b = localMetres(at, shape[i]!);
-    const dx = b.x - a.x; const dy = b.y - a.y;
-    const len2 = dx * dx + dy * dy;
-    const u = len2 === 0 ? 0 : Math.max(0, Math.min(1, -(a.x * dx + a.y * dy) / len2));
-    const off = Math.hypot(a.x + u * dx, a.y + u * dy);
-    if (best === null || off < best.off) {
-      const from = shape[i - 1]!; const to = shape[i]!;
-      best = { index: i - 1, off, point: { lat: from.lat + (to.lat - from.lat) * u, lon: from.lon + (to.lon - from.lon) * u } };
-    }
+    const near = nearestOnSegment(shape[i - 1]!, shape[i]!, at);
+    if (best === null || near.off < best.off) best = { index: i - 1, off: near.off, point: near.point };
   }
   return best;
 }
@@ -132,7 +146,9 @@ export function courseAhead(path: readonly LatLon[], lookAhead = LOOK_AHEAD_M): 
 }
 
 /** The smallest step of the scale that shows everything. */
-export function spanFor(bearing: number | null, user: LatLon, points: readonly LatLon[]): number {
+export function spanFor(
+  bearing: number | null, user: LatLon, points: readonly LatLon[], levels: readonly number[] = SPAN_LEVELS_M,
+): number {
   const theta = rad(bearing ?? 0);
   const sin = Math.sin(theta); const cos = Math.cos(theta);
   const marker = markerFor(bearing);
@@ -147,9 +163,9 @@ export function spanFor(bearing: number | null, user: LatLon, points: readonly L
   }
   const room = (pixels: number, metres: number): number => (metres > 0 ? (pixels - PAD) / metres : Number.POSITIVE_INFINITY);
   const pixelsPerMetre = Math.min(room(MAP_W / 2, right), room(marker.y, ahead), room(MAP_H - marker.y, behind));
-  if (!Number.isFinite(pixelsPerMetre) || pixelsPerMetre <= 0) return pixelsPerMetre <= 0 ? SPAN_LEVELS_M[SPAN_LEVELS_M.length - 1]! : SPAN_LEVELS_M[0]!;
+  if (!Number.isFinite(pixelsPerMetre) || pixelsPerMetre <= 0) return pixelsPerMetre <= 0 ? levels[levels.length - 1]! : levels[0]!;
   const needed = MAP_W / pixelsPerMetre;
-  return SPAN_LEVELS_M.find((level) => level >= needed) ?? SPAN_LEVELS_M[SPAN_LEVELS_M.length - 1]!;
+  return levels.find((level) => level >= needed) ?? levels[levels.length - 1]!;
 }
 
 /**
@@ -175,11 +191,11 @@ export interface Settled {
 }
 
 /** Whether `next` differs from `shown` enough to redraw the map. */
-export function worthRedrawing(shown: MapView, next: MapView): boolean {
+export function worthRedrawing(shown: MapView, next: MapView, rules: RedrawRules = WALK_RULES): boolean {
   if (next.spanM !== shown.spanM) return true;
   if ((shown.bearing === null) !== (next.bearing === null)) return true;
-  if (shown.bearing !== null && next.bearing !== null && angleBetween(shown.bearing, next.bearing) >= TURN_DEG) return true;
-  return metresBetween(shown.user.lat, shown.user.lon, next.user.lat, next.user.lon) >= MOVE_M;
+  if (shown.bearing !== null && next.bearing !== null && angleBetween(shown.bearing, next.bearing) >= rules.turnDeg) return true;
+  return metresBetween(shown.user.lat, shown.user.lon, next.user.lat, next.user.lon) >= rules.moveM(next.spanM);
 }
 
 /**
@@ -189,8 +205,8 @@ export function worthRedrawing(shown: MapView, next: MapView): boolean {
  * as it was, so its pixels - and with them its tiles - stay the same and
  * nothing is sent.
  */
-export function settleView(previous: Settled | null, next: MapView, nowMs: number): Settled {
+export function settleView(previous: Settled | null, next: MapView, nowMs: number, rules: RedrawRules = WALK_RULES): Settled {
   if (previous === null) return { view: next, at: nowMs };
-  if (!worthRedrawing(previous.view, next) || nowMs - previous.at < MIN_REDRAW_MS) return previous;
+  if (!worthRedrawing(previous.view, next, rules) || nowMs - previous.at < rules.minMs) return previous;
   return { view: next, at: nowMs };
 }

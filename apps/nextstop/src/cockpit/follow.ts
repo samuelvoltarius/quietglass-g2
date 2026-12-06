@@ -8,7 +8,11 @@ import type { Follow } from "../ride/follow";
 import type { Scene } from "../route/scene";
 import type { Departure, RideStop } from "../transit/types";
 import { delayMinutes, minutesUntil } from "../transit/types";
-import { cockpitScene } from "./scene";
+import type { RideMapFrame } from "../map/ride";
+import type { ChromeModel } from "./compose";
+import { composeRideTiles, rideCockpitModel } from "./ride";
+import { footer } from "../footer";
+import { cockpitScene, textBackend, tilesScene } from "./scene";
 import { RING_MINUTES, hhmm, lineLabel, whenLabel, type CockpitCell, type CockpitModel, type CockpitRing } from "./model";
 
 /**
@@ -103,6 +107,24 @@ function ridingModel(departure: Departure, follow: Extract<Follow, { phase: "rid
   };
 }
 
+/**
+ * The right half beside the ride map of a followed bus (src/cockpit/ride.ts). The next stop comes from
+ * the map's course: with a route to measure along, a stop just passed is no longer "next". Without a
+ * chosen exit (`exitKnown` false) the ride's end is the end of the line.
+ */
+export function rideMapModel(
+  departure: Departure, follow: Extract<Follow, { phase: "riding" }>, frame: RideMapFrame, now: Date, locale: Locale,
+  exitKnown = false, lead = "",
+): ChromeModel {
+  const basis = t(locale, frame.estimated ? "g.basisClock" : "g.basisGps");
+  return rideCockpitModel({
+    title: title(locale), line: departure.line, stops: follow.stops, frame, progress: follow.progress, now, locale, exitKnown,
+    hint: footer(locale, { tap: t(locale, "q.end"), swipe: t(locale, "q.pickExit") }, "exit", lead === "" ? basis : `${lead} · ${basis}`, 70),
+  });
+}
+
+export { composeRideTiles };
+
 function finishedModel(follow: Extract<Follow, { phase: "finished" }>, now: Date, locale: Locale): CockpitModel {
   return {
     title: title(locale),
@@ -131,8 +153,38 @@ export const followLoadingScene = (departure: Departure, now: Date, locale: Loca
  * Following a bus: before it arrives, the minutes until it leaves your stop
  * and where it is now; on board, the next stop and the minutes to it.
  * Armed (QIS v1): the next single tap ends the ride; swipe, 2x or 4 s without input cancel.
+ * On board, with enough data for a map (`map`), the left half is the map instead of the ring.
+ * `extra.picking`: the stop the swipe has marked as where to get off (a tap takes it);
+ * `extra.exitKnown`: the ride already ends at the chosen stop; `extra.lead` goes in front of the hint.
  */
-export function followScene(departure: Departure, follow: Follow, now: Date, locale: Locale, armed = false): Scene {
-  const model = followModel(departure, follow, now, locale);
+export interface FollowExtras {
+  readonly picking?: RideStop | null;
+  readonly exitKnown?: boolean;
+  readonly lead?: string;
+}
+
+/** While choosing where to get off: the marked stop big, the question under it, the gestures that answer. */
+function pickingWords<T extends ChromeModel>(model: T, stop: RideStop, locale: Locale): T {
+  return {
+    ...model,
+    headline: upper(rideStopName(stop.stop.name, 26)),
+    direction: `${upper(t(locale, "c.exitHere"))} · ${hhmm(stop.expected)}`,
+    hint: footer(locale, { tap: t(locale, "q.exitHere"), swipe: t(locale, "q.select") }, "exit", "", 70),
+  };
+}
+
+export function followScene(
+  departure: Departure, follow: Follow, now: Date, locale: Locale, armed = false, map: RideMapFrame | null = null,
+  extra: FollowExtras = {},
+): Scene {
+  const pick = follow.phase !== "finished" ? extra.picking ?? null : null;
+  if (follow.phase === "riding" && map) {
+    const words = rideMapModel(departure, follow, map, now, locale, extra.exitKnown ?? false, extra.lead ?? "");
+    const picked = pick ? pickingWords(words, pick, locale) : words;
+    const shown = armed ? { ...picked, hint: armedFooter(locale, t(locale, "q.end")) } : picked;
+    return tilesScene(shown.hint, composeRideTiles(shown, map, textBackend()));
+  }
+  const base = followModel(departure, follow, now, locale);
+  const model = pick ? pickingWords(base, pick, locale) : base;
   return cockpitScene(armed ? { ...model, hint: armedFooter(locale, t(locale, "q.end")) } : model);
 }

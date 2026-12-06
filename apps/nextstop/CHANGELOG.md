@@ -1,5 +1,44 @@
 # Changelog
 
+## [1.0.0] — 2026-12-06
+
+### Neu: Pendeln – die nächste Verbindung heim oder zur Arbeit auf der Startseite
+
+- **Startseite:** Gibt es einen Favoriten „Heim“ und/oder „Arbeit“, steht unter „Ziele und Route“ eingerückt eine Live-Zeile, z. B. `→ Heim · los in 6 min · Bus 3 · an 17:42` (englisch `→ Home · leave in 6 min · …`). „los in“ zählt bis zum Aufbruch inkl. Fußweg zur Haltestelle; bei 0 `jetzt los`. Zu lang: erst die Ankunft, dann die Linie fallen weg – nie die Zeit bis zum Aufbruch.
+- **Wohin:** in ≤ 500 m von Heim → Arbeit, bei der Arbeit → Heim; anderswo vormittags Arbeit, ab 12 Uhr Heim. Nur ein Ende gespeichert → dieses, außer man ist schon dort.
+- **Bedienung:** Beim Öffnen steht die Markierung auf der Pendel-Zeile – **ein Tippen** zeigt die Verbindungen (aus dem Zwischenspeicher, wenn ≤ 2 min alt), noch ein Tippen startet die Begleitung. 2× auf den Verbindungen führt zurück zur Startseite. Das erste Wischen zählt weiter von oben (einmal runter = Ziel per Sprache, wie bisher).
+- **Handy:** jeder Favorit hat die Knöpfe **Heim** / **Arbeit** (gedrückt = spielt die Rolle). Ohne Markierung zählen die Namen (Heim/Home/Zuhause/Daheim, Arbeit/Work/Büro/Office/Uni/Schule). Ein zweiter Druck nimmt die Rolle weg (auch eine geratene); ein gelöschter Favorit gibt seine Rolle frei.
+- **Sparsam:** gefragt wird nur, solange die Startseite zu sehen ist: höchstens 1× pro Minute, sonst alle 90 s, nach 250 m Ortswechsel oder wenn die erste Verbindung weg ist; nach einem Fehler erst nach 2 min. Ein Fehler behält die letzten Verbindungen.
+- **Tests:** `tests/commute.test.ts` (Rollen, Ziel nach Ort/Uhrzeit, Zeile in DE/EN, Sparsamkeit), Startseiten-Ablauf in `tests/qis.test.ts`. Die QIS-Tests beenden jetzt jede gebootete App (SYSTEM_EXIT), damit kein Zeitgeber einer alten Instanz in den nächsten Test zeichnet.
+
+Dieses Store-Update fasst 0.9.8–1.0.0 zusammen (Busfahrt-Karte, Ausstieg bekannt, Fahrt automatisch erkannt, Weckruf vor dem Ausstieg, GPS-Wächter, Pendeln).
+
+## [0.9.9] — 2026-11-03
+
+### Neu: Ziel sagen, einsteigen, die App weiß, wo du aussteigst
+
+- **Geführte Fahrt mit Karte:** die Bus-/Zugseite der Begleitung ist jetzt die Fahrkarte aus 0.9.8. `AUSSTEIGEN · n MIN` zählt bis zum Ausstieg der gewählten Verbindung, bei Umstieg bis zum Umstiegs-Halt, danach weiter mit der nächsten Teilstrecke. Die Strecke kommt aus der Minuten-Aktualisierung der Fahrten (jetzt auch gleich beim Start der Begleitung); ohne Karte bleibt die Ziffernansicht.
+- **Automatisch erkannt:** Stehen die Verbindungen auf der Brille und zeigt das Handy-GPS eine Fahrt (> 15 km/h über ≥ 30 s) entlang der Haltestellenlinie genau einer Verbindung, deren Fahrzeug gerade fährt, wird sie übernommen: `Erkannt: Bus 3 → … · Tippen = falsch` (15 s). Tippen = zurück zur Liste, dieses Fahrzeug wird nicht erneut genommen. Passen mehrere: nichts.
+- **Folgen ohne Ziel:** Wischen markiert eine kommende Haltestelle, Tippen = „hier aussteigen“ (Markierung verfällt nach 6 s). Liegt eine kommende Haltestelle ≤ 300 m an einem gespeicherten Ziel, wird sie vorgeschlagen („Vorschlag Heim“ in der Hinweiszeile).
+- **Weckruf:** eine Haltestelle vor dem Ausstieg `NÄCHSTE AUSSTEIGEN` über dem Halt, Zelle HALT IN gerahmt; gesprochen nur bei eingeschalteten Ansagen, genau einmal (Begleitung: vorhandene Ansage-Logik).
+- Alles per Tippen/Wischen/2×, nichts nur per Halten.
+
+## [0.9.8] — 2026-11-03
+
+### Neu: Karte während der Busfahrt
+
+- **Folgen, im Bus:** links die Karte wie beim Gehen (Strecke voraus hell, gefahrene Strecke gedimmt, Haltestellen als Punkte, nächste Haltestelle als Ring bzw. Pfeil am Rand, Endhalt als Quadrat, eigene Position als Pfeil, Karte dreht mit der Fahrtrichtung). Rechts groß die nächste Haltestelle, darunter `AUSSTEIGEN · 12 MIN` (bis zum Endhalt – wo ein gefolgter Fahrgast aussteigt, weiß die App nicht), Zellen HALT IN, NOCH, LINIE, ZIEL, AN, QUELLE.
+- **Strecke:** ÖBB (`polyG`/`crdEncYX`, Präzision 5) und Transitous (`legGeometry`, eigene Präzision, 7) liefern jetzt `shape`. Passen die Haltestellen nicht darauf oder fehlt sie: gerade Linien zwischen den Haltestellen. Zu wenig Daten (unter 2 Haltestellen, fehlende Koordinaten): die bisherige Ring-Ansicht.
+- **Position:** GPS vom Handy, wenn frisch (≤ 90 s) und nahe der Strecke; die Strecke korrigiert dabei die „nächste Haltestelle“ (eine gerade passierte gilt nicht mehr). Sonst aus dem Fahrplan geschätzt, Pfeil gedimmt, Quelle „Fahrplan“.
+- **Stromsparend:** Karte nur neu bei spürbarer Bewegung (12 px bzw. ≥ 30 m, 15°), höchstens alle 5 s; die Uhr ändert nur die Kachel oben rechts.
+
+### Behoben: GPS beim Gehen und Fahren
+
+- Ein fehlgeschlagener oder verstummter Start der Standort-Updates wurde nie wiederholt – die Position blieb dann stehen. Jetzt fragt die App während einer Fahrt/Begleitung (oder solange es noch keinen Fix gibt) nach 15 s Stille einmal nach (`getAppLocation`) und startet die Updates nach 60 s Stille neu (nach einem Fehlstart schon nach 15 s). Nie vor den Gesten-Handlern, nie blockierend.
+- Der erste Fix behält jetzt seine Genauigkeit.
+- Nach einem Neustart blieb ein wiederhergestellter gefolgter Bus für immer bei „lädt“ (die gleichzeitige Haltestellensuche verwarf die Antwort).
+- Polyline-Dekodierung rechnet ohne 32-Bit-Shifts (Präzision 7 jenseits von 107° Länge war falsch).
+
 ## [0.9.6] — 2026-10-22
 
 ### Neu: eigener Kartenserver (Overpass) am Handy

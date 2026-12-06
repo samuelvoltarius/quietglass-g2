@@ -1,2 +1,2 @@
-Departures nearby and your next stop while riding.
-Abfahrten in der Nähe und die nächste Station unterwegs.
+Your commute and the next departures, at a glance.
+Dein Arbeitsweg und die nächsten Abfahrten auf einen Blick.

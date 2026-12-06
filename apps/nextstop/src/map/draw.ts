@@ -41,13 +41,13 @@ export interface WalkMapInput {
 }
 
 /** Strokes a segment cut to the picture (with a little margin so thick lines end cleanly). */
-function stroke(frame: Frame, a: PixelPoint, b: PixelPoint, level: number, thickness: number): void {
+export function stroke(frame: Frame, a: PixelPoint, b: PixelPoint, level: number, thickness: number): void {
   const clipped = clipSegment(a, b, -12, -12, MAP_W + 12, MAP_H + 12);
   if (clipped) line(frame, clipped[0].x, clipped[0].y, clipped[1].x, clipped[1].y, level, thickness);
 }
 
 /** A polyline with points closer than `step` pixels merged. */
-function thin(points: readonly PixelPoint[], step: number): PixelPoint[] {
+export function thin(points: readonly PixelPoint[], step: number): PixelPoint[] {
   const out: PixelPoint[] = [];
   points.forEach((point, index) => {
     if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
@@ -58,19 +58,20 @@ function thin(points: readonly PixelPoint[], step: number): PixelPoint[] {
   return out;
 }
 
-function drawWalker(frame: Frame, at: PixelPoint, heading: boolean): void {
+/** `level` dims the arrow when its place is an estimate, not a measurement. */
+export function drawWalker(frame: Frame, at: PixelPoint, heading: boolean, level: number = MAP_LEVELS.mark): void {
   const x = Math.round(at.x); const y = Math.round(at.y);
   if (heading) {
     fillCircle(frame, x, y, 15, 0);
-    fillTriangle(frame, [x, y - 14], [x + 10, y + 11], [x, y + 5], MAP_LEVELS.mark);
-    fillTriangle(frame, [x, y - 14], [x, y + 5], [x - 10, y + 11], MAP_LEVELS.mark);
+    fillTriangle(frame, [x, y - 14], [x + 10, y + 11], [x, y + 5], level);
+    fillTriangle(frame, [x, y - 14], [x, y + 5], [x - 10, y + 11], level);
     return;
   }
   // No direction known: a ringed dot says "you are here" without claiming a heading.
   fillCircle(frame, x, y, 12, 0);
-  fillCircle(frame, x, y, 8, MAP_LEVELS.mark);
+  fillCircle(frame, x, y, 8, level);
   fillCircle(frame, x, y, 5, 0);
-  fillCircle(frame, x, y, 2, MAP_LEVELS.mark);
+  fillCircle(frame, x, y, 2, level);
 }
 
 function drawTarget(frame: Frame, at: PixelPoint, kind: TargetKind): void {
@@ -101,7 +102,7 @@ export function edgePoint(from: PixelPoint, to: PixelPoint, inset = 12): PixelPo
 /** The longest "nice" length that fits `maxPixels`, in metres, and its length in pixels. */
 export function scaleBar(spanM: number, maxPixels = 96): { readonly metres: number; readonly pixels: number } {
   const pixelsPerMetre = MAP_W / spanM;
-  const metres = [500, 200, 100, 50, 25].find((candidate) => candidate * pixelsPerMetre <= maxPixels) ?? 25;
+  const metres = [2000, 1000, 500, 200, 100, 50, 25].find((candidate) => candidate * pixelsPerMetre <= maxPixels) ?? 25;
   return { metres, pixels: Math.round(metres * pixelsPerMetre) };
 }
 
@@ -119,6 +120,34 @@ function reservedRects(view: MapView, target: PixelPoint, barPixels: number): Re
     { x: 0, y: MAP_H - 32, w: barPixels + 20, h: 32 },
     { x: MAP_W - 46, y: 0, w: 46, h: 64 },
   ];
+}
+
+/** The target's own mark, or an arrow at the edge when it is beyond the picture. */
+export function drawTargetOrEdge(frame: Frame, marker: PixelPoint, target: PixelPoint, kind: TargetKind): void {
+  const inside = target.x >= 14 && target.x <= MAP_W - 14 && target.y >= 14 && target.y <= MAP_H - 14;
+  if (inside) { drawTarget(frame, target, kind); return; }
+  const edge = edgePoint(marker, target);
+  const degrees = (Math.round((Math.atan2(target.x - marker.x, -(target.y - marker.y)) * 180) / Math.PI) + 360) % 360;
+  fillCircle(frame, Math.round(edge.x), Math.round(edge.y), 10, 0);
+  triangle(frame, edge.x, edge.y, 8, degrees, MAP_LEVELS.mark);
+}
+
+/** Scale bar bottom left and, while the map is turned, the north needle top right. */
+export function drawMapMarks(frame: Frame, view: MapView, backend: TextBackend): void {
+  const bar = scaleBar(view.spanM);
+  fillRect(frame, 0, MAP_H - 30, bar.pixels + 16, 30, 0);
+  fillRect(frame, 8, MAP_H - 9, bar.pixels, 2, MAP_LEVELS.scale);
+  fillRect(frame, 8, MAP_H - 13, 2, 6, MAP_LEVELS.scale);
+  fillRect(frame, 8 + bar.pixels - 2, MAP_H - 13, 2, 6, MAP_LEVELS.scale);
+  drawText(frame, backend, `${bar.metres} M`, 8, MAP_H - 29, { size: 14, weight: 700 }, { level: MAP_LEVELS.scale });
+
+  if (view.bearing !== null) {
+    const cx = MAP_W - 22; const cy = 22;
+    fillCircle(frame, cx, cy, 16, 0);
+    circle(frame, cx, cy, 15, MAP_LEVELS.edge);
+    triangle(frame, cx, cy, 8, (360 - view.bearing) % 360, MAP_LEVELS.mark);
+    drawText(frame, backend, "N", cx, cy + 18, { size: 12, weight: 700 }, { align: "center", level: MAP_LEVELS.scale });
+  }
 }
 
 export function drawWalkMap(frame: Frame, input: WalkMapInput, backend: TextBackend): void {
@@ -168,34 +197,9 @@ export function drawWalkMap(frame: Frame, input: WalkMapInput, backend: TextBack
     drawText(frame, backend, label.text, x + 4, y + 2, LABEL_FONT, { level: style.text });
   }
 
-  // The target: its own mark, or an arrow at the edge when it is beyond the picture.
-  const target = toPixel(input.target);
-  const inside = target.x >= 14 && target.x <= MAP_W - 14 && target.y >= 14 && target.y <= MAP_H - 14;
-  if (inside) drawTarget(frame, target, input.targetKind);
-  else {
-    const edge = edgePoint(marker, target);
-    const degrees = (Math.round((Math.atan2(target.x - marker.x, -(target.y - marker.y)) * 180) / Math.PI) + 360) % 360;
-    fillCircle(frame, Math.round(edge.x), Math.round(edge.y), 10, 0);
-    triangle(frame, edge.x, edge.y, 8, degrees, MAP_LEVELS.mark);
-  }
-
+  drawTargetOrEdge(frame, marker, toPixel(input.target), input.targetKind);
   drawWalker(frame, marker, view.bearing !== null);
-
-  // Scale bar, bottom left.
-  fillRect(frame, 0, MAP_H - 30, bar.pixels + 16, 30, 0);
-  fillRect(frame, 8, MAP_H - 9, bar.pixels, 2, MAP_LEVELS.scale);
-  fillRect(frame, 8, MAP_H - 13, 2, 6, MAP_LEVELS.scale);
-  fillRect(frame, 8 + bar.pixels - 2, MAP_H - 13, 2, 6, MAP_LEVELS.scale);
-  drawText(frame, backend, `${bar.metres} M`, 8, MAP_H - 29, { size: 14, weight: 700 }, { level: MAP_LEVELS.scale });
-
-  // North needle, top right, only while the map is turned.
-  if (view.bearing !== null) {
-    const cx = MAP_W - 22; const cy = 22;
-    fillCircle(frame, cx, cy, 16, 0);
-    circle(frame, cx, cy, 15, MAP_LEVELS.edge);
-    triangle(frame, cx, cy, 8, (360 - view.bearing) % 360, MAP_LEVELS.mark);
-    drawText(frame, backend, "N", cx, cy + 18, { size: 12, weight: 700 }, { align: "center", level: MAP_LEVELS.scale });
-  }
+  drawMapMarks(frame, view, backend);
 }
 
 let remembered: { key: string; frame: Frame } | null = null;

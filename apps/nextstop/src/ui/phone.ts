@@ -7,6 +7,7 @@ import { languageSelect, type Locale } from "../i18n";
 import { t } from "../messages";
 import type { GeoResult } from "../route/geocode";
 import { addFavorite, MAX_FAVORITES, moveFavorite, removeFavorite, renameFavorite, setNow, type Places } from "../route/places";
+import { toggleRole } from "../route/commute";
 import { escapeHtml, favoritesHtml, fullText, nowHtml, resultsHtml } from "./places-ui";
 
 /**
@@ -238,6 +239,7 @@ export function mountPhoneUi(ports: PhoneUiPorts): void {
         <ul class="places" id="place-results"></ul>
         <label>${t(lang, "p.favoritesTitle")}</label>
         <ul class="places" id="place-favs"></ul>
+        <p class="hint">${t(lang, "p.commuteHint")}</p>
         <label>${t(lang, "p.nowTitle")}</label>
         <p class="now-line" id="place-now"></p>
         <p class="hint">${t(lang, "p.placesPrivacy")}</p>
@@ -316,6 +318,8 @@ export function mountPhoneUi(ports: PhoneUiPorts): void {
         void commit(setNow(current, null));
       } else if (act === "remove") {
         void commit(removeFavorite(current, id));
+      } else if (act === "home" || act === "work") {
+        void commit(toggleRole(current, id, act));
       } else if (act === "up" || act === "down") {
         void commit(moveFavorite(current, id, act === "up" ? -1 : 1));
       }

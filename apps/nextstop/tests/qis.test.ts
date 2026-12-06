@@ -255,8 +255,12 @@ vi.mock("@evenrealities/even_hub_sdk", async (importOriginal) => ({
 const SETTINGS_KEY = "quietglass.nextstop.v1";
 const CLICK = 0, UP = 1, DOWN = 2, DOUBLE = 3, HOLD = 9;
 
+/** Every app booted in a test; afterEach ends them (SYSTEM_EXIT), so no timer of an old one draws into the next test. */
+const booted: Array<() => void> = [];
+
 function fakeBridge(options: { stored?: Record<string, string>; confirmExit?: boolean } = {}) {
   let onEvent: ((event: unknown) => void) | undefined;
+  booted.push(() => onEvent?.({ sysEvent: { eventType: 7, eventSource: 1 } }));
   const state = { shutdowns: 0, header: "", body: "", footer: "", kind: "text", mics: 0 };
   type Page = { textObject?: { containerID?: number; content?: string }[]; imageObject?: { containerName?: string }[] };
   const record = (id: number | undefined, content: string | undefined): void => {
@@ -304,6 +308,7 @@ describe("QIS on the glasses", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
   });
   afterEach(async () => {
+    for (const end of booted.splice(0)) end();
     await new Promise((resolve) => setTimeout(resolve, 20));
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -359,6 +364,24 @@ describe("QIS on the glasses", () => {
     expect(fake.state.shutdowns).toBe(0);
   });
 
+  it("commute: the start page shows the next connection home/to work, marked; one tap opens its connections", async () => {
+    const fake = fakeBridge();
+    await boot(fake);
+    fake.gesture(DOUBLE);
+    await vi.waitFor(() => expect(fake.state.body).toMatch(/● {3}→ (Heim|Arbeit) · los in \d+ min/), { timeout: 3000 });
+    const goal = /→ (Heim|Arbeit)/.exec(fake.state.body)![1]!;
+    expect(goal).toMatch(/Heim|Arbeit/);
+    fake.gesture(CLICK);
+    // The connections page (big picture): footer "1/4 · Tippen = los …".
+    await vi.waitFor(() => expect(fake.state.footer).toMatch(/^1\/\d · Tippen = los/));
+    expect(fake.state.kind).toBe("board");
+    // Back on the start page, the first swipe still counts from the top: once down = the spoken destination.
+    fake.gesture(DOUBLE);
+    await vi.waitFor(() => expect(fake.state.header).toMatch(/^NEXTSTOP · /));
+    fake.gesture(DOWN);
+    await vi.waitFor(() => expect(fake.state.body).toContain("● Ziel per Sprache"));
+  });
+
   it("2× on the board goes back to the start page, 2× there asks the system exit dialog", async () => {
     const fake = fakeBridge();
     await boot(fake);
@@ -366,7 +389,9 @@ describe("QIS on the glasses", () => {
     await vi.waitFor(() => expect(fake.state.header).toMatch(/^NEXTSTOP · /));
     expect(fake.state.body).toContain("Abfahrten");
     expect(fake.state.body).toContain("Ziele und Route");
-    expect(fake.state.body.split("\n").filter((row) => row.trim() !== "").length).toBeLessThanOrEqual(4);
+    // Three big entries; the commute is an indented sub-entry of "goals" (the demo has home and work favourites).
+    const rows = fake.state.body.split("\n").filter((row) => row.trim() !== "");
+    expect(rows.filter((row) => !/^. {3}/.test(row) && !row.startsWith("Demo")).length).toBeLessThanOrEqual(3);
     expect(fake.state.shutdowns).toBe(0);
     fake.gesture(DOUBLE);
     await vi.waitFor(() => expect(fake.state.shutdowns).toBe(1));

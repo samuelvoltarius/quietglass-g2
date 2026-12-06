@@ -54,6 +54,13 @@ export const DEMO_PLACES: Places = {
   now: { name: "Getreidegasse 10", lat: 47.8001, lon: 13.0433 },
 };
 
+/** The demo favourites in the language of the screenshots ("Home"/"Work" in English). */
+export function demoPlaces(locale: "de" | "en"): Places {
+  if (locale === "de") return DEMO_PLACES;
+  const english: Record<string, string> = { "demo-home": "Home", "demo-work": "Work", "demo-station": "Main station" };
+  return { ...DEMO_PLACES, favorites: DEMO_PLACES.favorites.map((place) => ({ ...place, name: english[place.id] ?? place.name })) };
+}
+
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 
 /** Moves every timestamp of an answer by the same amount, leaving the rest alone. */

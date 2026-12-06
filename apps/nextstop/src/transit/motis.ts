@@ -2,6 +2,7 @@ import type { Departure, Ride, RideStop, Stop, TransitBackend } from "./types";
 import { metresBetween } from "./types";
 import { parsePlan, type Destination, type Journey } from "../route/journey";
 import { parseGeocode, type GeoResult } from "../route/geocode";
+import { decodePolyline } from "../route/walk";
 
 /**
  * Transitous backend.
@@ -65,6 +66,20 @@ export function boundingBox(lat: number, lon: number, metres: number): {
     min: `${lat - dLat},${lon - dLon}`,
     max: `${lat + dLat},${lon + dLon}`,
   };
+}
+
+/**
+ * The line of a trip: `legGeometry` is an encoded polyline with its precision
+ * beside it (7 on Transitous, 30.10.2026). Without a precision: no shape,
+ * because a guessed one misplaces the whole line without any error.
+ */
+export function motisShape(leg: Record<string, unknown>): [number, number][] | undefined {
+  const geometry = asRecord(leg["legGeometry"]);
+  const points = asString(geometry["points"]);
+  const precision = asNumber(geometry["precision"]);
+  if (!points || precision === undefined) return undefined;
+  const shape = decodePolyline(points, precision).map((point): [number, number] => [point.lat, point.lon]);
+  return shape.length >= 2 ? shape : undefined;
 }
 
 export class MotisBackend implements TransitBackend {
@@ -246,11 +261,13 @@ export class MotisBackend implements TransitBackend {
     });
 
     if (stops.length === 0) return null;
+    const shape = motisShape(leg);
 
     return {
       line: asString(leg["routeShortName"]) ?? asString(leg["displayName"]) ?? "?",
       headsign: asString(leg["headsign"]) ?? stops[stops.length - 1]?.stop.name ?? "",
       stops,
+      ...(shape ? { shape } : {}),
     };
   }
 }

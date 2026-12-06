@@ -1,4 +1,5 @@
 import type { Departure, Ride, RideStop, Stop, TransitBackend } from "./types";
+import { decodePolyline } from "../route/walk";
 
 /**
  * ÖBB backend.
@@ -122,6 +123,24 @@ function platform(board: Record<string, unknown>): string | undefined {
   const live = asString(asRecord(board["dPltfR"])["txt"]);
   const planned = asString(asRecord(board["dPltfS"])["txt"]);
   return live ?? planned;
+}
+
+/**
+ * The line a journey runs along: `journey.polyG.polyXL` points into
+ * `common.polyL`, whose `crdEncYX` is a polyline of precision 5, latitude first
+ * (seen on a live JourneyDetails answer, 30.10.2026). Anything else: no shape.
+ */
+export function hafasShape(journey: Record<string, unknown>, common: Record<string, unknown>): [number, number][] | undefined {
+  const lines = asArray(common["polyL"]);
+  const parts = [
+    ...asArray(asRecord(journey["polyG"])["polyXL"]).map((index) => asRecord(typeof index === "number" ? lines[index] : undefined)),
+    asRecord(journey["poly"]),
+  ];
+  const shape = parts.flatMap((part) => {
+    const encoded = asString(part["crdEncYX"]);
+    return encoded ? decodePolyline(encoded, 5).map((point): [number, number] => [point.lat, point.lon]) : [];
+  });
+  return shape.length >= 2 ? shape : undefined;
 }
 
 export class HafasBackend implements TransitBackend {
@@ -319,11 +338,13 @@ export class HafasBackend implements TransitBackend {
 
     const productIndex = typeof journey["prodX"] === "number" ? journey["prodX"] : -1;
     const line = asString(asRecord(asArray(common["prodL"])[productIndex])["name"])?.trim() ?? "?";
+    const shape = hafasShape(journey, common);
 
     return {
       line,
       headsign: asString(journey["dirTxt"])?.trim() ?? stops[stops.length - 1]?.stop.name ?? "",
       stops,
+      ...(shape ? { shape } : {}),
     };
   }
 }

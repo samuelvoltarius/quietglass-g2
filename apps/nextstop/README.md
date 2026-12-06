@@ -112,6 +112,25 @@ The character right after the time is where most departure boards cheat:
 The tilde is the most important. A board that prints a planned time the same way as a
 measured one is believed just the same — and is just as often wrong.
 
+### Commute (since 1.0.0)
+
+```
+NEXTSTOP · ● live
+  Abfahrten · Mirabellplatz
+  Ziel per Sprache
+  Ziele und Route
+●   → Heim · los in 6 min · O-Bus 2 · an 17:42
+```
+
+Mark one favourite as **Home** and one as **Work** on the phone (favourites called "Heim"/"Home" and
+"Arbeit"/"Work" count on their own). The start page then shows the next connection to the end you are
+not at: at home (≤ 500 m) → work, at work → home, elsewhere work in the morning and home from noon on.
+"leave in" counts down to when you have to set off, the walk to the stop included. The mark sits on that
+row when the app opens, so **one tap** shows the connections and a second tap starts the guide.
+
+The row is asked for only while the start page is on screen: at most once a minute, otherwise every
+90 s, after a move of 250 m or once the first connection is gone (Transitous asks clients to be frugal).
+
 ### Plan a route
 
 ```
@@ -169,24 +188,39 @@ reported delays arrive.
 
 ### On the way
 
+Since 0.9.8 the ride is a map, the same cockpit as the walk:
+
 ```
-Bus 175 → Rif Ortsmitte
-
-> Salzburg Makartplatz · jetzt
-  Salzburg Rathaus · 1 min
-  Salzburg Mozartsteg · 2 min
-  Salzburg Justizgebäude · 3 min
-  Salzburg Akademiestraße · 4 min
-
-noch 20 Halte · Ziel 27 min
-
-GPS · 326 m · tippen = zurück
+┌ map ───────────────────────┐ FOLGEN · ● live          14:05
+│  the line ahead bright,     │ MOZARTSTEG
+│  the stretch behind dim,    │ AUSSTEIGEN · 12 MIN
+│  stops as dots, the next    │ HALT IN   NOCH    LINIE
+│  one ringed, you = arrow,   │ 2 MIN     5       BUS 3
+│  turned to the direction    │ ZIEL      AN      QUELLE
+│  of travel                  │ HANUSCHPL 14:17   GPS
+└─────────────────────────────┘ GPS · Tippen = Fahrt abbrechen · Wischen = Ausstieg · 2× = Ende
 ```
 
-The footer says **where** the next stop comes from. With GPS it is measured;
-without GPS — tunnel, subway, phone in your pocket — it is estimated from the timetable and the clock,
-and after a longer traffic jam this estimate can be several stops too
-optimistic. The footer says so, too.
+- **The line** is the vehicle's route from the backend (ÖBB and Transitous both send it); without one, the
+  stops are joined by straight lines. With too little data (fewer than two stops, no coordinates) the ride
+  keeps the countdown ring.
+- **Your position** is the phone's GPS when it is fresh and near the line, otherwise it is estimated from the
+  timetable: the arrow is then dimmed and the source says "Fahrplan". The map is only sent again when the
+  vehicle has moved noticeably (about 12 pixels, at least 30 m, or 15°), at most every 5 s.
+- **Where you get off:** on a planned connection that is known – the stop of this vehicle, at a transfer
+  the transfer stop, then the next vehicle. Following a bus from the departure board, **swipe** through the
+  stops ahead and **tap** "get off here" (the mark goes away after 6 s without input). When a stop ahead
+  lies within about 300 m of one of your saved destinations, it is suggested as the exit by itself.
+- **Wake-up call:** one stop before the exit the glasses say `NÄCHSTE AUSSTEIGEN` above the stop and frame
+  the "STOP IN" cell; with spoken guidance switched on in the app it is also said once.
+- **Got on without choosing?** While the connections for a destination are on the glasses, NextStop watches
+  the phone's movement: faster than 15 km/h for half a minute, along the line of exactly one of the shown
+  connections, at a time its vehicle runs – then it takes that connection over and shows
+  `Erkannt: Bus 3 → … · Tippen = falsch` for 15 s. A tap in that time goes back to the list, and that vehicle
+  is not taken again. When two connections fit (two lines on one road), nothing is guessed.
+
+The source of the position is always on screen. Without GPS — tunnel, subway, phone in your pocket — the
+timetable decides, and after a longer traffic jam that estimate can be several stops too optimistic.
 
 ## Controls
 

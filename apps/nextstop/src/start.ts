@@ -8,15 +8,16 @@ import { fit, rideStopName, type StopView } from "./glasses/view";
  * `NEXTSTOP · ● live`, ONE footer line. No menu, no help page.
  */
 
-export type StartRow = "board" | "voice" | "goals";
+export type StartRow = "board" | "voice" | "goals" | "commute";
 
 /**
  * The entries, in order. All three are always there; a running guide or ride is not on this page (it is the page).
  * "voice" starts the spoken destination with a tap: a hold never reaches the app from the temple touchpad (only
  * from the R1 ring), so nothing may depend on it.
  */
-export function startRows(): readonly StartRow[] {
-  return ["board", "voice", "goals"];
+export function startRows(commute = false): readonly StartRow[] {
+  // The commute is a sub-entry of "goals" (indented under it), there only with a home or work favourite.
+  return commute ? ["board", "voice", "goals", "commute"] : ["board", "voice", "goals"];
 }
 
 export type LiveWord = "live" | "waiting" | "demo" | "offline";
@@ -40,10 +41,13 @@ export interface StartOptions {
   readonly word: LiveWord;
   /** The stop the board would show, named after the first entry. */
   readonly stopName: string | null;
+  /** The commute row (src/route/commute.ts `commuteText`), or null when there is no home/work favourite. */
+  readonly commute?: string | null;
 }
 
 export function startLabel(row: StartRow, options: StartOptions): string {
   if (row === "goals") return t(options.locale, "s.goals");
+  if (row === "commute") return `  ${options.commute ?? ""}`;
   if (row === "voice") return t(options.locale, "s.voice");
   const base = t(options.locale, "s.board");
   return options.stopName ? `${base} · ${rideStopName(options.stopName, 28)}` : base;
@@ -51,7 +55,7 @@ export function startLabel(row: StartRow, options: StartOptions): string {
 
 export function startView(cursor: number, options: StartOptions): StopView {
   const { locale } = options;
-  const rows = startRows();
+  const rows = startRows(Boolean(options.commute));
   const at = Math.min(Math.max(0, cursor), rows.length - 1);
   const body = rows.map((row, index) => fit(`${index === at ? "● " : "  "}${startLabel(row, options)}`, 46));
   if (options.word === "demo") body.push("", t(locale, "s.demoHint"));

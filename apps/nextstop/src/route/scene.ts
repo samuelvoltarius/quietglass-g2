@@ -14,6 +14,9 @@ import type { GuideState } from "./guide";
 import type { WalkNav } from "./walk";
 import type { WalkMapInput } from "../map/draw";
 import { walkCockpitScene, walkModel } from "../cockpit/walk";
+import type { RideMapFrame } from "../map/ride";
+import { composeRideTiles, rideCockpitModel } from "../cockpit/ride";
+import { textBackend, tilesScene } from "../cockpit/scene";
 import { ROUTE_WIDTH, guideView, type GuideDisplay } from "./view";
 
 /**
@@ -73,6 +76,10 @@ export interface SceneDisplay extends GuideDisplay {
   readonly beat?: number;
   /** The map of the walking page (settled view, route, streets); without it the walk stays text. */
   readonly map?: WalkMapInput | null;
+  /** The map of the ride (src/map/ride.ts); without it the ride keeps the digits page. */
+  readonly rideMap?: RideMapFrame | null;
+  /** A one-off line instead of the footer (e.g. "Erkannt: Bus 3 → … · Tippen = falsch"). */
+  readonly notice?: string;
 }
 
 export function guideScene(
@@ -204,6 +211,16 @@ function rideScene(
   now: Date, locale: Locale, beat: number, display: SceneDisplay,
 ): Scene {
   const leg = step.leg;
+  if (display.rideMap && leg.stops.length >= 2) {
+    // The map page (since 0.9.9): the ride ends at the stop of this leg - the destination stop or a transfer.
+    const progress = state.progress ?? { nextIndex: display.rideMap.nextIndex, arriving: false };
+    const hint = display.notice ?? (display.armed || display.rerouted ? view.footer : rideFooter(step, state, locale));
+    const model = rideCockpitModel({
+      title: `${t(locale, "c.ride").toUpperCase()} · ${t(locale, "s.live")}`, line: leg.line, stops: leg.stops,
+      frame: display.rideMap, progress, now, locale, hint, exitKnown: true,
+    });
+    return tilesScene(hint, composeRideTiles(model, display.rideMap, textBackend()));
+  }
   const left = state.stopsLeft ?? 1;
   const alert = left <= 1;
 

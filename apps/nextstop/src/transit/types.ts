@@ -48,7 +48,7 @@ export interface Ride {
   readonly line: string;
   readonly headsign: string;
   readonly stops: readonly RideStop[];
-  /** Route geometry, when the backend supplies it. Not every one does. */
+  /** Route geometry as [lat, lon] pairs, when the backend supplies it. Not every one does. */
   readonly shape?: readonly (readonly [number, number])[];
 }
 
